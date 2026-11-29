@@ -119,10 +119,15 @@ class QuestionPrompt:
         self.terminal = TerminalQuestion(self.view, layout)
 
     def ask(self) -> DefaultValue:
-        if self.resolved.has_choices:
-            return self._ask_choice()
+        try:
+            if self.resolved.has_choices:
+                return self._ask_choice()
 
-        return self._ask_text()
+            return self._ask_text()
+        except EOFError as e:
+            raise SproutPromptError(
+                f"{self.question.key}: interactive input unavailable; supply this answer via CLI."
+            ) from e
 
     def _ask_choice(self) -> DefaultValue:
         choices = self.view.choices

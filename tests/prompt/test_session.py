@@ -424,3 +424,17 @@ def test_rail_frame_wraps_title_and_asked_questions(
     )
 
     assert [line.rstrip() for line in stream.getvalue().splitlines()] == expected_lines
+
+
+def test_question_prompt_converts_eof_into_prompt_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def raise_eof(_prompt: object) -> str:
+        raise EOFError
+
+    monkeypatch.setattr("sprout.prompt.session.supports_live_interaction", lambda: False)
+    monkeypatch.setattr("sprout.prompt.terminal.console.input", raise_eof)
+    question = Question(key="description", prompt="Description")
+
+    with pytest.raises(SproutPromptError, match="description: interactive input unavailable"):
+        QuestionPrompt(question, {}, _layout(question)).ask()
