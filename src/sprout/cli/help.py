@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import textwrap
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -71,11 +72,21 @@ class SproutHelpRenderer:
             for argument in command.arguments
             if argument.kind == ArgumentKind.POSITIONAL
         ]
-        options = {
-            argument.name: (_option_label(argument), argument.help or "")
-            for argument in command.arguments
-            if argument.kind == ArgumentKind.OPTION
-        }
+        options: dict[str, tuple[str, str]] = {}
+        for argument in command.arguments:
+            if argument.kind != ArgumentKind.OPTION:
+                continue
+
+            label = _option_label(argument)
+            help_text = "" if argument.help == argparse.SUPPRESS else (argument.help or "")
+            if argument.name in options:
+                existing_label, existing_help = options[argument.name]
+                options[argument.name] = (
+                    f"{existing_label}, {label}",
+                    existing_help or help_text,
+                )
+            else:
+                options[argument.name] = (label, help_text)
         grouped_names = {name for names in self.option_groups.values() for name in names}
         default_options = [
             (_HELP_OPTION_LABEL, _HELP_OPTION_DESCRIPTION),

@@ -296,6 +296,63 @@ class BooleanPairAction(argparse.Action):
         setattr(namespace, self.dest, current)
 
 
+class MultiselectAppendAction(argparse.Action):
+    """Append multiselect values while rejecting conflicts with a negated option."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        prior = getattr(namespace, self.dest, None)
+        if prior == []:
+            parser.error(
+                f"argument {option_string}: not allowed with conflicting multiselect option"
+            )
+
+        items = list(prior) if isinstance(prior, list) else []
+        items.append(str(values))
+        setattr(namespace, self.dest, items)
+
+
+class MultiselectClearAction(argparse.Action):
+    """Store an empty multiselect answer while rejecting conflicts with positive options."""
+
+    def __init__(
+        self,
+        option_strings: Sequence[str],
+        dest: str,
+        default: object = argparse.SUPPRESS,
+        help: str | None = None,  # noqa: A002
+        **_kwargs: object,
+    ) -> None:
+        super().__init__(
+            option_strings=option_strings,
+            dest=dest,
+            nargs=0,
+            default=default,
+            help=help,
+        )
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        del values
+        prior = getattr(namespace, self.dest, None)
+        if isinstance(prior, list) and prior:
+            parser.error(
+                f"argument {option_string}: not allowed with conflicting multiselect option"
+            )
+
+        setattr(namespace, self.dest, [])
+
+
 def _format_default_value(default: object, key: str | None = None) -> str | None:
     if default is None or default == "":
         return None
@@ -610,6 +667,7 @@ def _add_question_flags_to_parser(
 
         metavar = _metavar_for_question(question)
         if question.multiselect:
+            negative_flag = f"--no-{flag.removeprefix('--')}"
             new_parser.add_argument(
                 flag,
                 dest=dest,
@@ -617,8 +675,15 @@ def _add_question_flags_to_parser(
                 default=argparse.SUPPRESS,
                 type=str,
                 choices=choice_values,
-                action="append",
+                action=MultiselectAppendAction,
                 metavar=metavar,
+            )
+            new_parser.add_argument(
+                negative_flag,
+                dest=dest,
+                help=argparse.SUPPRESS,
+                default=argparse.SUPPRESS,
+                action=MultiselectClearAction,
             )
             continue
 

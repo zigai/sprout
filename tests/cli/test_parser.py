@@ -599,3 +599,79 @@ def test_build_cli_parser_derives_clean_metavars_and_supports_override(
     assert "--python-version <version>" in help_text
     assert "--project-type <type>" in help_text
     assert "--custom-option <custom>" in help_text
+
+
+def test_build_cli_parser_multiselect_supports_negated_flag_and_rejects_conflicts(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    parser = build_cli_parser(
+        _prepared_template(
+            [
+                Question(
+                    key="github_actions",
+                    prompt="Select workflows",
+                    choices=[("tests", "Tests"), ("lint", "Lint")],
+                    multiselect=True,
+                    default=["tests"],
+                )
+            ]
+        )
+    )
+
+    with pytest.raises(SystemExit) as exit_info:
+        parser.parse_args(["new", "--help"])
+
+    assert exit_info.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "--github-actions <workflow>, --no-github-actions" in help_text
+    assert "Select workflows (multiple values allowed)" in " ".join(help_text.split())
+    assert "SUPPRESS" not in help_text
+
+    parsed_empty = parser.parse_args(["new", "tmpl", "dest", "--no-github-actions"])
+    assert parsed_empty.new.github_actions == []
+
+    parsed_repeated_empty = parser.parse_args(
+        ["new", "tmpl", "dest", "--no-github-actions", "--no-github-actions"]
+    )
+    assert parsed_repeated_empty.new.github_actions == []
+
+    parsed_values = parser.parse_args(
+        ["new", "tmpl", "dest", "--github-actions", "tests", "--github-actions", "lint"]
+    )
+    assert parsed_values.new.github_actions == ["tests", "lint"]
+
+    with pytest.raises(SystemExit):
+        parser.parse_args(
+            ["new", "tmpl", "dest", "--github-actions", "tests", "--no-github-actions"]
+        )
+
+    with pytest.raises(SystemExit):
+        parser.parse_args(
+            ["new", "tmpl", "dest", "--no-github-actions", "--github-actions", "tests"]
+        )
+
+
+def test_main_multiselect_negated_flag_skips_prompt_and_renders_empty_list(
+    make_template: TemplateFactory,
+    tmp_path: Path,
+) -> None:
+    template_root = make_template(
+        """
+        from sprout import Question
+
+        questions = [
+            Question(
+                key="workflows",
+                prompt="Workflows",
+                choices=[("ci", "CI")],
+                multiselect=True,
+                default=["ci"],
+            )
+        ]
+        """,
+        files={"template/result.txt.jinja": "{{ workflows|length }}"},
+    )
+    destination = tmp_path / "generated"
+
+    assert main(["new", str(template_root), str(destination), "--no-workflows"]) == 0
+    assert (destination / "result.txt").read_text(encoding="utf-8") == "0"
