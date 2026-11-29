@@ -449,12 +449,13 @@ def test_main_renders_effective_git_default_branch(
 
 
 @pytest.mark.parametrize(
-    ("github", "remote_branch", "expected_branch"),
+    ("github", "remote_branch", "expect_patch"),
     [
-        (False, "", "development"),
-        (True, "trunk", "trunk"),
-        (True, "", None),
-        (True, "null", None),
+        (False, "", False),
+        (True, "development", False),
+        (True, "trunk", True),
+        (True, "", True),
+        (True, "null", True),
     ],
 )
 def test_generation_renders_and_pushes_resolved_branch(
@@ -463,7 +464,7 @@ def test_generation_renders_and_pushes_resolved_branch(
     monkeypatch: pytest.MonkeyPatch,
     github: bool,
     remote_branch: str,
-    expected_branch: str | None,
+    expect_patch: bool,
 ) -> None:
     monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
     monkeypatch.setenv("GIT_CONFIG_KEY_0", "init.defaultBranch")
@@ -499,37 +500,34 @@ def test_generation_renders_and_pushes_resolved_branch(
     real_which = shutil.which
     pushed: list[str] = []
     created: list[str] = []
+    patched: list[list[str]] = []
+
+    def fake_gh(command: list[str]) -> subprocess.CompletedProcess[str]:
+        if "POST" in command:
+            created.append("example/sample")
+            payload = {
+                "id": 1234,
+                "html_url": "https://github.com/example/sample",
+                "clone_url": "https://github.com/example/sample.git",
+                "default_branch": remote_branch,
+            }
+            return subprocess.CompletedProcess(command, 0, json.dumps(payload), "")
+        if "PATCH" in command:
+            patched.append(command)
+            return subprocess.CompletedProcess(
+                command, 0, json.dumps({"default_branch": "development"}), ""
+            )
+        if "DELETE" in command:
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        lookup = {"users/example": "User", "user": "example"}
+        if command[2] not in lookup:
+            pytest.fail(f"Unexpected GitHub command: {command}")
+        return subprocess.CompletedProcess(command, 0, lookup[command[2]], "")
 
     def fake_run(command, **kwargs):
         if command[0] == "/fake/gh":
-            if "POST" in command:
-                created.append("example/sample")
-
-                return subprocess.CompletedProcess(
-                    command,
-                    0,
-                    json.dumps(
-                        {
-                            "id": 1234,
-                            "html_url": "https://github.com/example/sample",
-                            "clone_url": "https://github.com/example/sample.git",
-                            "default_branch": remote_branch,
-                        }
-                    ),
-                    "",
-                )
-
-            if "DELETE" in command:
-                return subprocess.CompletedProcess(command, 0, "", "")
-
-            if command[2] == "users/example":
-                return subprocess.CompletedProcess(command, 0, "User", "")
-
-            if command[2] == "user":
-                return subprocess.CompletedProcess(command, 0, "example", "")
-
-            pytest.fail(f"Unexpected GitHub command: {command}")
-
+            return fake_gh(command)
         if "push" in command:
             pushed.append(
                 real_run(
@@ -540,7 +538,6 @@ def test_generation_renders_and_pushes_resolved_branch(
                     check=True,
                 ).stdout.strip()
             )
-
             return subprocess.CompletedProcess(command, 0, "", "")
 
         return real_run(command, **kwargs)
@@ -550,25 +547,24 @@ def test_generation_renders_and_pushes_resolved_branch(
     )
     monkeypatch.setattr(subprocess, "run", fake_run)
 
-    if expected_branch is None:
-        with pytest.raises(
-            SystemExit, match="Could not resolve the GitHub repository's default branch"
-        ):
-            main(["new", str(template), str(destination)])
-
-        assert created == ["example/sample"]
-        assert pushed == []
-        assert not (destination / ".github/workflows/tests.yml").exists()
-
-        return
-
     assert main(["new", str(template), str(destination)]) == 0
 
     assert created == (["example/sample"] if github else [])
-    assert pushed == (["trunk"] if github else [])
-    assert (
-        destination / ".github/workflows/tests.yml"
-    ).read_text() == f"branches: [{expected_branch}]\n"
+    assert pushed == (["development"] if github else [])
+    assert bool(patched) is expect_patch
+    if expect_patch:
+        assert patched == [
+            [
+                "/fake/gh",
+                "api",
+                "--method",
+                "PATCH",
+                "repositories/1234",
+                "-f",
+                "default_branch=development",
+            ]
+        ]
+    assert (destination / ".github/workflows/tests.yml").read_text() == "branches: [development]\n"
     assert (
         real_run(
             [real_which("git"), "show", "HEAD:.github/workflows/tests.yml"],
@@ -577,8 +573,52 @@ def test_generation_renders_and_pushes_resolved_branch(
             text=True,
             check=True,
         ).stdout
-        == f"branches: [{expected_branch}]\n"
+        == "branches: [development]\n"
     )
+
+
+class _OwnershipFakeGitHub:
+    def __init__(self, *, failure: str, cleanup_fails: bool) -> None:
+        self.failure = failure
+        self.cleanup_fails = cleanup_fails
+        self.remote_exists = False
+        self.deleted: list[str] = []
+
+    def run(self, command: list[str]) -> subprocess.CompletedProcess[str]:
+        if "POST" in command:
+            self.remote_exists = self.failure != "create"
+            payload = {
+                "id": 1234,
+                "html_url": "https://github.com/example/sample",
+                "clone_url": "https://github.com/example/sample.git",
+                "default_branch": "trunk",
+            }
+            return subprocess.CompletedProcess(
+                command,
+                int(not self.remote_exists),
+                json.dumps(payload),
+                "repository already exists" if not self.remote_exists else "",
+            )
+        if "PATCH" in command:
+            return subprocess.CompletedProcess(
+                command,
+                int(self.failure == "patch"),
+                "",
+                "default branch update rejected" if self.failure == "patch" else "",
+            )
+        if "DELETE" in command:
+            self.deleted.append(command[-1])
+            assert self.remote_exists
+            self.remote_exists = self.cleanup_fails
+            return subprocess.CompletedProcess(
+                command,
+                int(self.cleanup_fails),
+                "",
+                "HTTP 403: delete_repo required" if self.cleanup_fails else "",
+            )
+
+        output = {"users/example": "User", "user": "example"}[command[2]]
+        return subprocess.CompletedProcess(command, 0, output, "")
 
 
 @pytest.mark.parametrize(
@@ -587,12 +627,11 @@ def test_generation_renders_and_pushes_resolved_branch(
         ("jinja", False, False),
         ("path", False, False),
         ("collision", False, False),
-        ("branch", False, True),
-        ("branch-path", False, True),
-        ("branch-collision", False, True),
-        ("branch", True, True),
-        ("write", False, True),
+        ("write", False, False),
         ("create", False, False),
+        ("push", False, True),
+        ("push", True, True),
+        ("patch", False, True),
     ],
 )
 def test_generation_owns_only_repositories_it_creates(
@@ -611,13 +650,18 @@ def test_generation_owns_only_repositories_it_creates(
         def apply(context):
             context.answers["separator"] = "/"
             actions = ProjectPostActions(context.destination, {
-                "create_github_repo": True, "repository_url": "https://github.com/example/sample",
+                "create_github_repo": True,
+                "repository_url": "https://github.com/example/sample",
+                "author_name": "Example Author",
+                "author_email": "author@example.com",
             })
             def prepare():
                 context.answers["default_branch"] = actions.prepare_default_branch()
             with actions.generation():
-                return render_templates(context.env, context.template_dir, context.destination,
-                                        context.answers, render_paths=True, prepare=prepare)
+                created = render_templates(context.env, context.template_dir, context.destination,
+                                           context.answers, render_paths=True, prepare=prepare)
+                actions.run()
+                return created
         """,
         files={"template/a.txt.jinja": "generated", "template/z.txt.jinja": "generated"},
     )
@@ -626,18 +670,6 @@ def test_generation_owns_only_repositories_it_creates(
         "jinja": ("z.txt.jinja", "{{ missing.attribute }}"),
         "path": ("{{ '..' }}{{ separator }}escape.txt.jinja", "invalid"),
         "collision": ("a.txt", "collision"),
-        "branch": (
-            "z.txt.jinja",
-            "{% if default_branch == 'trunk' %}{{ missing.attribute }}{% endif %}",
-        ),
-        "branch-path": (
-            "{{ '..' if default_branch == 'trunk' else 'valid' }}{{ separator }}escape.txt.jinja",
-            "invalid",
-        ),
-        "branch-collision": (
-            "{{ 'a.txt' if default_branch == 'trunk' else 'valid' }}.jinja",
-            "collision",
-        ),
     }
     if failure in invalid_sources:
         name, content = invalid_sources[failure]
@@ -650,46 +682,15 @@ def test_generation_owns_only_repositories_it_creates(
     real_run = subprocess.run
     real_which = shutil.which
     real_replace = Path.replace
-    remote_exists = False
-    deleted: list[str] = []
+    fake_gh = _OwnershipFakeGitHub(failure=failure, cleanup_fails=cleanup_fails)
 
     def fake_run(command, **kwargs):
-        nonlocal remote_exists
-
         if command[0] == "/fake/gh":
-            if "POST" in command:
-                remote_exists = failure != "create"
-                return subprocess.CompletedProcess(
-                    command,
-                    int(not remote_exists),
-                    json.dumps(
-                        {
-                            "id": 1234,
-                            "html_url": "https://github.com/example/sample",
-                            "clone_url": "https://github.com/example/sample.git",
-                            "default_branch": "trunk",
-                        }
-                    ),
-                    "repository already exists" if not remote_exists else "",
-                )
-
-            if "DELETE" in command:
-                deleted.append(command[-1])
-                assert remote_exists
-                remote_exists = cleanup_fails
-
-                return subprocess.CompletedProcess(
-                    command,
-                    int(cleanup_fails),
-                    "",
-                    "HTTP 403: delete_repo required" if cleanup_fails else "",
-                )
-
-            output = {"users/example": "User", "user": "example"}[command[2]]
-
-            return subprocess.CompletedProcess(command, 0, output, "")
-
-        assert "push" not in command
+            return fake_gh.run(command)
+        if "push" in command:
+            return subprocess.CompletedProcess(
+                command, int(failure == "push"), "", "push rejected" if failure == "push" else ""
+            )
 
         return real_run(command, **kwargs)
 
@@ -711,13 +712,14 @@ def test_generation_owns_only_repositories_it_creates(
 
         assert "https://github.com/example/sample" in str(error.value)
         assert "1234" in str(error.value)
-        assert "missing" in str(error.value.exceptions[0])
+        assert "push" in str(error.value.exceptions[0])
         assert "delete_repo" in str(error.value.exceptions[1])
     else:
         with pytest.raises((SystemExit, UndefinedError)):
             main(["new", str(template), str(destination), "--force"])
 
-    assert deleted == (["repositories/1234"] if expected_created else [])
-    assert remote_exists is cleanup_fails
-    assert protected.read_text() == "original"
-    assert not (destination / "z.txt").exists()
+    assert fake_gh.deleted == (["repositories/1234"] if expected_created else [])
+    assert fake_gh.remote_exists is cleanup_fails
+    if not expected_created and failure != "create":
+        assert protected.read_text() == "original"
+        assert not (destination / "z.txt").exists()

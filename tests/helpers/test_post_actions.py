@@ -164,17 +164,30 @@ def test_create_github_repo_passes_option_like_name_as_argument(
     assert commands[0][-4:] == ["-f", "name=--help", "-F", "private=true"]
 
 
-def test_run_git_post_actions_uses_github_default_branch_for_new_repo(
+def _fake_github_response(command: list[str], *, default_branch: str) -> str:
+    if "POST" in command:
+        return json.dumps(
+            {
+                "id": 1234,
+                "html_url": "https://github.com/example/sample",
+                "clone_url": "https://github.com/example/sample.git",
+                "default_branch": default_branch,
+            }
+        )
+    if "PATCH" in command:
+        return json.dumps({"default_branch": "development"})
+
+    return "Organization"
+
+
+def test_run_git_post_actions_keeps_local_default_branch_and_updates_github_default(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     commands: list[list[str]] = []
 
     def fake_which(name: str) -> str | None:
-        if name in {"gh", "git"}:
-            return f"/usr/bin/{name}"
-
-        return None
+        return f"/usr/bin/{name}" if name in {"gh", "git"} else None
 
     def fake_run(
         command: list[str],
@@ -190,29 +203,19 @@ def test_run_git_post_actions_uses_github_default_branch_for_new_repo(
 
         if command[:3] == ["/usr/bin/git", "init", "-b"]:
             (tmp_path / ".git").mkdir()
-
         if command[:4] == ["/usr/bin/git", "diff", "--cached", "--quiet"]:
             return subprocess.CompletedProcess(command, 1, "", "")
         if command[0] == "/usr/bin/gh":
-            output = (
-                json.dumps(
-                    {
-                        "id": 1234,
-                        "html_url": "https://github.com/example/sample",
-                        "clone_url": "https://github.com/example/sample.git",
-                        "default_branch": "trunk",
-                    }
-                )
-                if "POST" in command
-                else "Organization"
+            return subprocess.CompletedProcess(
+                command, 0, _fake_github_response(command, default_branch="trunk"), ""
             )
-            return subprocess.CompletedProcess(command, 0, output, "")
-        if command[1:3] == ["var", "GIT_DEFAULT_BRANCH"]:
-            return subprocess.CompletedProcess(command, 0, "development\n", "")
-        if command[1:3] == ["symbolic-ref", "--short"]:
-            return subprocess.CompletedProcess(command, 0, "trunk\n", "")
 
-        return subprocess.CompletedProcess(command, 0, "", "")
+        output = (
+            "development\n"
+            if command[1:3] in (["var", "GIT_DEFAULT_BRANCH"], ["symbolic-ref", "--short"])
+            else ""
+        )
+        return subprocess.CompletedProcess(command, 0, output, "")
 
     monkeypatch.setattr("sprout.helpers.post_actions.shutil.which", fake_which)
     monkeypatch.setattr("sprout.helpers.post_actions.subprocess.run", fake_run)
@@ -231,7 +234,7 @@ def test_run_git_post_actions_uses_github_default_branch_for_new_repo(
 
     assert result.initial_commit_ready is True
     assert result.github_repository_created is True
-    assert ["/usr/bin/git", "branch", "-M", "trunk"] in commands
+    assert not any(command[:3] == ["/usr/bin/git", "branch", "-M"] for command in commands)
     assert [
         "/usr/bin/git",
         "-c",
@@ -243,7 +246,58 @@ def test_run_git_post_actions_uses_github_default_branch_for_new_repo(
         "origin",
         "HEAD",
     ] in commands
+    assert [
+        "/usr/bin/gh",
+        "api",
+        "--method",
+        "PATCH",
+        "repositories/1234",
+        "-f",
+        "default_branch=development",
+    ] in commands
     assert console.messages == []
+
+
+def test_run_git_post_actions_does_not_create_github_repo_when_initial_commit_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    commands: list[list[str]] = []
+
+    def fake_which(name: str) -> str | None:
+        return f"/usr/bin/{name}" if name in {"gh", "git"} else None
+
+    def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        if command[:3] == ["/usr/bin/git", "init", "-b"]:
+            (tmp_path / ".git").mkdir()
+        if command[1:3] == ["var", "GIT_DEFAULT_BRANCH"]:
+            return subprocess.CompletedProcess(command, 0, "master\n", "")
+        if command[1:3] == ["symbolic-ref", "--short"]:
+            return subprocess.CompletedProcess(command, 0, "master\n", "")
+        if command[:4] == ["/usr/bin/git", "diff", "--cached", "--quiet"]:
+            return subprocess.CompletedProcess(command, 1, "", "")
+        if "commit" in command:
+            return subprocess.CompletedProcess(command, 1, "", "hook rejected commit")
+        if command[:3] == ["/usr/bin/git", "rev-parse", "--verify"]:
+            return subprocess.CompletedProcess(command, 1, "", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr("sprout.helpers.post_actions.shutil.which", fake_which)
+    monkeypatch.setattr("sprout.helpers.post_actions.subprocess.run", fake_run)
+
+    with pytest.raises(Exception, match="Could not create the initial Git commit"):
+        ProjectPostActions(
+            tmp_path,
+            {
+                "create_github_repo": True,
+                "github_repo_visibility": "private",
+                "repository_url": "https://github.com/zigai/demo",
+            },
+            console=FakeConsole(),
+        ).run()
+
+    assert not any(command[0] == "/usr/bin/gh" for command in commands)
 
 
 def test_run_git_post_actions_initializes_git_without_github(

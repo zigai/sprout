@@ -150,7 +150,7 @@ class ProjectPostActions:
             raise
 
     def prepare_default_branch(self) -> str:
-        """Prepare Git/GitHub after render validation and return the initial push branch."""
+        """Prepare local Git before render and return the initial push branch."""
         if self._default_branch is not None:
             return self._default_branch
 
@@ -169,13 +169,6 @@ class ProjectPostActions:
         if git_executable is None:
             raise SproutGenerationError("Git is required to resolve the project's branch.")
 
-        if create_github_repo:
-            if not self.create_github_repo():
-                raise SproutGenerationError("Could not prepare the project's GitHub repository.")
-
-            if self._git_repository_initialized:
-                self._use_github_default_branch(git_executable)
-
         result = subprocess.run(  # noqa: S603
             [git_executable, "symbolic-ref", "--short", "HEAD"],
             cwd=self.destination,
@@ -186,11 +179,6 @@ class ProjectPostActions:
         branch = result.stdout.strip()
         if result.returncode != 0 or not branch:
             raise SproutGenerationError("Could not resolve the project's Git branch.")
-
-        if create_github_repo and branch != self._github_default:
-            raise SproutGenerationError(
-                "The existing Git branch differs from the new GitHub repository's default branch."
-            )
 
         self._default_branch = branch
 
@@ -395,11 +383,9 @@ class ProjectPostActions:
 
         self._github_repository_url = repository_url
         branch = repository.get("default_branch")
-        if not isinstance(branch, str) or not branch or branch == "null":
-            raise SproutGenerationError("Could not resolve the GitHub repository's default branch.")
-
-        self._default_branch = None
-        self._github_default = branch
+        self._github_default = (
+            branch if isinstance(branch, str) and branch and branch != "null" else None
+        )
 
         return clone_url
 
@@ -482,7 +468,7 @@ class ProjectPostActions:
             self._remote_added = False
 
     def _push_initial_commit(self, gh_executable: str) -> bool:
-        self.prepare_default_branch()
+        branch = self.prepare_default_branch()
         git_executable = shutil.which("git")
         if git_executable is None:
             return False
@@ -505,30 +491,42 @@ class ProjectPostActions:
             text=True,
             check=False,
         )
-        if push_result.returncode == 0:
-            return True
+        if push_result.returncode != 0:
+            details = push_result.stderr.strip() or push_result.stdout.strip() or "unknown error"
+            self.console.print(
+                f"[yellow]GitHub repository was created, but the initial push failed: {details}[/yellow]"
+            )
 
-        details = push_result.stderr.strip() or push_result.stdout.strip() or "unknown error"
-        self.console.print(
-            f"[yellow]GitHub repository was created, but the initial push failed: {details}[/yellow]"
-        )
+            return False
 
-        return False
+        if self._github_repository_id is not None and self._github_default != branch:
+            self._set_github_default_branch(gh_executable, branch)
 
-    def _use_github_default_branch(self, git_executable: str) -> None:
-        github_branch = self._github_default
-        if github_branch is None:
-            raise SproutGenerationError("Could not resolve the GitHub repository's default branch.")
+        return True
 
+    def _set_github_default_branch(self, gh_executable: str, branch: str) -> None:
         result = subprocess.run(  # noqa: S603
-            [git_executable, "branch", "-M", github_branch],
+            [
+                gh_executable,
+                "api",
+                "--method",
+                "PATCH",
+                f"repositories/{self._github_repository_id}",
+                "-f",
+                f"default_branch={branch}",
+            ],
             cwd=self.destination,
             capture_output=True,
             text=True,
             check=False,
         )
         if result.returncode != 0:
-            raise SproutGenerationError("Could not set the GitHub repository's default branch.")
+            details = result.stderr.strip() or result.stdout.strip() or "unknown error"
+            raise SproutGenerationError(
+                f"Could not set the GitHub repository's default branch to {branch}: {details}"
+            )
+
+        self._github_default = branch
 
     def _commit_staged_changes(self, git_executable: str) -> bool:
         commit_command: list[str] = [git_executable]
