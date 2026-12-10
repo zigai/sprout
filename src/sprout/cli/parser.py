@@ -17,6 +17,7 @@ from sprout.extensions.environment import build_environment
 from sprout.manifest import Manifest
 from sprout.manifest_loader import load_manifest, resolve_questions
 from sprout.prompt.question import YES_NO_CHOICES, Question, parse_yes_no
+from sprout.questions import question_cli_destinations, sanitize_question_key
 from sprout.registry import TemplateRegistry, TrustedTemplate
 from sprout.template_source import TemplateSource
 
@@ -68,18 +69,6 @@ class CliInvocation:
             destination=destination,
             help_requested=_has_help_option(args),
         )
-
-
-def sanitize_question_key(key: str) -> str:
-    cleaned = re.sub(r"[^0-9a-zA-Z_]", "_", key)
-    cleaned = re.sub(r"_+", "_", cleaned)
-    if not cleaned:
-        cleaned = "question"
-
-    if cleaned[0].isdigit():
-        cleaned = f"q_{cleaned}"
-
-    return cleaned
 
 
 _FLAG_ONLY_OPTIONS = {"-h", "--help", "--force"}
@@ -599,26 +588,6 @@ def build_cli_parser(
         _add_question_flags_to_parser(new_parser, prepared)
 
     return parser
-
-
-def question_cli_destinations(questions: Sequence[Question]) -> dict[str, str]:
-    reserved = {"template", "destination", "force", "help"}
-    used_dests: set[str] = set()
-    destinations: dict[str, str] = {}
-
-    for question in questions:
-        dest = sanitize_question_key(question.key)
-        if dest in reserved:
-            continue
-        if dest in used_dests:
-            raise SproutManifestError(
-                f"question key {question.key!r} collides with another CLI key."
-            )
-
-        used_dests.add(dest)
-        destinations[question.key] = dest
-
-    return destinations
 
 
 def _add_question_flags_to_parser(

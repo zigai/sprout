@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from urllib.parse import urlsplit
@@ -8,6 +9,8 @@ from jinja2 import Environment
 from jinja2.ext import Extension
 
 from sprout.errors import SproutGenerationError
+
+_GITHUB_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 
 
 def get_default_branch() -> str:
@@ -68,7 +71,15 @@ class GitDefaultsExtension(Extension):
             if owner:
                 return owner
 
-        return self._get_git_config("user.name")
+        configured = self._get_git_config("github.user")
+        if _GITHUB_USERNAME_PATTERN.fullmatch(configured):
+            return configured
+
+        fallback = self._get_git_config("user.name")
+        if _GITHUB_USERNAME_PATTERN.fullmatch(fallback):
+            return fallback
+
+        return ""
 
 
 def _query_git_config(key: str) -> str:

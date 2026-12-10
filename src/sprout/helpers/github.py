@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from urllib.parse import urlsplit, urlunsplit
 
+GITHUB_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 GITHUB_REPOSITORY_PATTERN = re.compile(
     r"^https://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+?)(?:\.git)?/?$"
 )
@@ -22,8 +26,27 @@ class GitHubRepository:
     name: str
 
     @property
+    def clone_url(self) -> str:
+        return f"{self.url}.git"
+
+    @property
+    def git_url(self) -> str:
+        return f"git+{self.url}.git"
+
+    @property
     def install_source(self) -> str:
         return f"github.com/{self.owner}/{self.name}"
+
+    @property
+    def issues_url(self) -> str:
+        return f"{self.url}/issues"
+
+    @property
+    def pages_url(self) -> str:
+        if self.name.casefold() == f"{self.owner}.github.io".casefold():
+            return f"https://{self.owner}.github.io/"
+
+        return f"https://{self.owner}.github.io/{self.name}/"
 
     @property
     def target(self) -> str:
@@ -32,10 +55,6 @@ class GitHubRepository:
     @property
     def url(self) -> str:
         return github_repository_url(self.owner, self.name)
-
-    @property
-    def git_url(self) -> str:
-        return f"git+{self.url}.git"
 
 
 def github_repository_url(owner: str, repo: str) -> str:
@@ -102,15 +121,106 @@ def github_install_source(url: str, *, fallback: str | None = None) -> str:
     return fallback if fallback is not None else url.strip()
 
 
+def is_valid_github_username(value: str) -> bool:
+    return bool(GITHUB_USERNAME_PATTERN.fullmatch(value.strip()))
+
+
+def repository_web_url(url: str) -> str:
+    repository = parse_github_repository_url(url)
+    if repository is not None:
+        return repository.url
+
+    cleaned = url.strip().removesuffix(".git").rstrip("/")
+    if cleaned.startswith(("http://", "https://")):
+        return cleaned
+
+    return ""
+
+
+def github_context(repository_url: str) -> dict[str, str | bool]:
+    cleaned = repository_url.strip().rstrip("/")
+    repository = parse_github_repository_url(cleaned)
+    if repository is not None:
+        return {
+            "github_pages_url": repository.pages_url,
+            "is_github_repository": True,
+            "repository_clone_url": repository.clone_url,
+            "repository_git_url": repository.git_url,
+            "repository_name": repository.name,
+            "repository_owner": repository.owner,
+            "repository_slug": repository.target,
+            "repository_url": repository.url,
+            "repository_web_url": repository.url,
+        }
+
+    return {
+        "github_pages_url": "",
+        "is_github_repository": False,
+        "repository_clone_url": cleaned,
+        "repository_git_url": repository_git_url(cleaned) if cleaned else "",
+        "repository_name": "",
+        "repository_owner": "",
+        "repository_slug": "",
+        "repository_url": cleaned,
+        "repository_web_url": repository_web_url(cleaned),
+    }
+
+
+@lru_cache(maxsize=1)
+def _query_gh_username() -> str:
+    gh_executable = shutil.which("gh")
+    if gh_executable is None:
+        return ""
+
+    try:
+        result = subprocess.run(
+            [gh_executable, "api", "user", "--jq", ".login"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+    username = result.stdout.strip()
+    if result.returncode == 0 and is_valid_github_username(username):
+        return username
+
+    return ""
+
+
+def detect_github_username(
+    env_globals: Mapping[str, object] | None = None,
+    *,
+    fallback: str = "my-user",
+) -> str:
+    gh_username = _query_gh_username()
+    if gh_username:
+        return gh_username
+
+    if env_globals is not None:
+        candidate = str(env_globals.get("github_username") or "").strip()
+        if is_valid_github_username(candidate):
+            return candidate
+
+    return fallback
+
+
 __all__ = [
     "GITHUB_REPOSITORY_PATTERN",
     "GITHUB_SSH_REPOSITORY_PATTERN",
     "GITHUB_SSH_URL_REPOSITORY_PATTERN",
+    "GITHUB_USERNAME_PATTERN",
     "GitHubRepository",
+    "detect_github_username",
+    "github_context",
     "github_install_source",
     "github_repository_target",
     "github_repository_url",
     "is_github_repository_url",
+    "is_valid_github_username",
     "parse_github_repository_url",
     "repository_git_url",
+    "repository_web_url",
 ]

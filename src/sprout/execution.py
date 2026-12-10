@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -9,11 +9,13 @@ from rich.text import Text
 from sprout.display import shorten_home
 from sprout.errors import SproutGenerationError
 from sprout.extensions.environment import build_environment
+from sprout.helpers.post_actions import ProjectPostActionOptions, ProjectPostActions
 from sprout.manifest import (
     ApplyCallable,
     CreatedPaths,
     Manifest,
     ManifestContext,
+    SkipPredicate,
     TitleCallable,
 )
 from sprout.manifest_loader import (
@@ -256,11 +258,55 @@ def resolve_title(
     return title(context)
 
 
+def render_project(
+    context: ManifestContext,
+    *,
+    answers: Mapping[str, DefaultValue] | None = None,
+    skip: SkipPredicate | None = None,
+    post_actions: ProjectPostActionOptions | None = None,
+    after_render: Callable[[list[Path]], Sequence[Path] | None] | None = None,
+) -> list[Path]:
+    template_answers: dict[str, DefaultValue] = dict(
+        answers if answers is not None else context.answers
+    )
+    actions = ProjectPostActions(
+        context.destination,
+        template_answers,
+        console=console,
+        options=post_actions,
+    )
+
+    def prepare() -> None:
+        template_answers["default_branch"] = actions.prepare_default_branch()
+
+    with actions.generation():
+        created = render_templates(
+            context.env,
+            context.template_dir,
+            context.destination,
+            template_answers,
+            skip=skip,
+            render_paths=True,
+            prepare=prepare,
+        )
+        if after_render is not None:
+            extra = after_render(created)
+            if extra:
+                for path in extra:
+                    if path not in created:
+                        created.append(path)
+
+        actions.run()
+
+    return created
+
+
 __all__ = [
     "ManifestExecution",
     "ensure_destination",
     "execute_manifest",
     "normalize_created_paths",
+    "render_project",
     "render_templates",
     "resolve_template_directory",
     "summarize",
