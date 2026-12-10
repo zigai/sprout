@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import re
 from collections.abc import Sequence
 from contextlib import nullcontext
@@ -205,7 +206,8 @@ def prepare_template_for_cli(
         return _load_questions_for_cli(template_src, probe_destination), None
     except SystemExit:
         return None, _HELP_PRELOAD_FALLBACK_NOTE
-    except Exception:  # noqa: BLE001 - help output should not fail on preload errors.
+    except Exception:
+        logging.getLogger(__name__).debug("template help preload failed", exc_info=True)
         return None, _HELP_PRELOAD_FALLBACK_NOTE
 
 

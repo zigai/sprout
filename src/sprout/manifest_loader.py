@@ -8,7 +8,6 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 
 from jinja2 import Environment
 from jinja2.ext import Extension
@@ -34,7 +33,7 @@ class ManifestReader:
     values: Mapping[str, object]
     imports: TemplateImports | None = None
 
-    def optional(self, name: str) -> Any | None:  # noqa: ANN401 - sprout.py entries are user-defined.
+    def optional(self, name: str) -> object:
         return self.values.get(name)
 
     def questions(self) -> QuestionsSource:
@@ -176,7 +175,7 @@ class ManifestReader:
         return should_skip
 
 
-def normalize_apply_result(result: Any) -> CreatedPaths:  # noqa: ANN401 - apply hooks are user-defined.
+def normalize_apply_result(result: object) -> CreatedPaths:
     if result is None:
         return None
     if isinstance(result, (str, Path)):
@@ -276,7 +275,7 @@ def validate_questions_signature(questions: Callable[..., object]) -> None:
         )
 
 
-def validate_questions_sequence(value: Any) -> Sequence[Question]:  # noqa: ANN401 - manifests are user-defined.
+def validate_questions_sequence(value: object) -> Sequence[Question]:
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
         raise SproutManifestError("questions must be a sequence of Question instances.")
 

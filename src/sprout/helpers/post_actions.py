@@ -8,7 +8,7 @@ from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol
 
 from rich.console import Console
 from rich.theme import Theme
@@ -32,7 +32,7 @@ _DEFAULT_CONSOLE = Console(
 
 
 class SupportsConsolePrint(Protocol):
-    def print(self, *objects: Any) -> None: ...  # noqa: ANN401 - Rich renderables are dynamic.
+    def print(self, *objects: str) -> None: ...
 
 
 @dataclass(frozen=True)
