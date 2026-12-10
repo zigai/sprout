@@ -584,6 +584,30 @@ def build_cli_parser(
         description="List trusted template names and their sources.",
     )
 
+    validate_parser = commands.add_parser(
+        "validate",
+        help="Validate a Sprout template manifest and rendered output.",
+        description="Validate a Sprout manifest, template syntax, generated scenarios, and file coverage.",
+    )
+    validate_parser.add_argument(
+        "template",
+        nargs="?",
+        default=".",
+        help="Trusted name, local path, or Git repository containing sprout.py",
+    )
+    validate_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Output validation results as JSON",
+    )
+    validate_parser.add_argument(
+        "--no-strict-coverage",
+        action="store_false",
+        dest="strict_coverage",
+        default=True,
+        help="Allow template files that are not rendered by any generated scenario",
+    )
+
     if prepared is not None:
         _add_question_flags_to_parser(new_parser, prepared)
 

@@ -5,6 +5,7 @@ import shutil
 import tempfile
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from jinja2 import Environment
@@ -14,6 +15,11 @@ from sprout.errors import SproutGenerationError
 from sprout.extensions.environment import build_environment
 from sprout.manifest import SkipPredicate
 from sprout.prompt.question import DefaultValue
+
+_RENDERED_SOURCES: ContextVar[dict[str, str] | None] = ContextVar(
+    "sprout_rendered_sources",
+    default=None,
+)
 
 
 def _merge_ignore_patterns(ignore: Sequence[str] | None) -> list[str]:
@@ -30,6 +36,30 @@ def _should_ignore_path(path: Path, ignore_patterns: Sequence[str]) -> bool:
         return True
 
     return any(fnmatch.fnmatch(path.name, pattern) for pattern in ignore_patterns)
+
+
+def list_template_files(
+    template_dir: Path,
+    *,
+    ignore: Sequence[str] | None = None,
+) -> list[Path]:
+    ignore_patterns = _merge_ignore_patterns(ignore)
+
+    return [
+        source
+        for source in sorted(template_dir.rglob("*"))
+        if not source.is_dir() and not _should_ignore_path(source, ignore_patterns)
+    ]
+
+
+@contextmanager
+def track_rendered_sources() -> Generator[dict[str, str]]:
+    recorded: dict[str, str] = {}
+    token = _RENDERED_SOURCES.set(recorded)
+    try:
+        yield recorded
+    finally:
+        _RENDERED_SOURCES.reset(token)
 
 
 class TemplateRenderer:
@@ -124,10 +154,7 @@ class TemplateRenderer:
         planned: list[tuple[Path, Path, str]] = []
         targets: dict[Path, str] = {}
 
-        for source in sorted(self.template_dir.rglob("*")):
-            if source.is_dir() or _should_ignore_path(source, self.ignore_patterns):
-                continue
-
+        for source in list_template_files(self.template_dir, ignore=self.ignore_patterns):
             relative = source.relative_to(self.template_dir)
             relative_str = relative.as_posix()
             if self.skip and self.skip(relative_str, self.answers):
@@ -142,6 +169,11 @@ class TemplateRenderer:
 
             targets[target_path] = relative_str
             planned.append((source, target_relative, relative_str))
+
+        recorder = _RENDERED_SOURCES.get()
+        if recorder is not None:
+            for _source, target_relative, relative_str in planned:
+                recorder[target_relative.as_posix()] = relative_str
 
         try:
             self.destination.mkdir(parents=True, exist_ok=True)
@@ -274,4 +306,9 @@ def render_templates(
     return renderer.render(prepare=prepare)
 
 
-__all__ = ["TemplateRenderer", "render_templates"]
+__all__ = [
+    "TemplateRenderer",
+    "list_template_files",
+    "render_templates",
+    "track_rendered_sources",
+]

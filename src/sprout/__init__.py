@@ -91,6 +91,11 @@ from sprout.questions import (
     workflow_question,
 )
 from sprout.renderer import render_templates
+from sprout.validate import (
+    TemplateValidationIssue,
+    TemplateValidationResult,
+    validate_template,
+)
 
 __all__ = [
     "COMMON_LICENSE_CHOICES",
@@ -126,6 +131,8 @@ __all__ = [
     "SproutScaffoldError",
     "SproutTemplateSourceError",
     "Style",
+    "TemplateValidationIssue",
+    "TemplateValidationResult",
     "ValidationResult",
     "ValidatorAnswers",
     "ValidatorFn",
@@ -174,5 +181,6 @@ __all__ = [
     "validate_repository_name",
     "validate_repository_url",
     "validate_semver",
+    "validate_template",
     "workflow_question",
 ]

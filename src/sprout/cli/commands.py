@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
@@ -28,6 +30,7 @@ from sprout.registry import (
 )
 from sprout.scaffold import create_template_scaffold
 from sprout.template_source import TemplateSource
+from sprout.validate import validate_template
 
 
 @dataclass(frozen=True)
@@ -119,6 +122,52 @@ def list_templates() -> int:
     console.print(table)
 
     return 0
+
+
+def validate_command(
+    template: str | Path = ".",
+    *,
+    as_json: bool = False,
+    strict_coverage: bool = True,
+) -> int:
+    """Validate a Sprout template manifest, syntax, rendered scenarios, and coverage."""
+    resolved = resolve_registered_template(str(template))
+    result = validate_template(resolved, strict_coverage=strict_coverage)
+    if as_json:
+        print(json.dumps(result.to_dict(), indent=2))
+        return 0 if result.ok else 1
+
+    if result.ok:
+        console.print(
+            Text(
+                f"Validated {shorten_home(resolved)} "
+                f"({result.scenarios_run} scenarios, "
+                f"{result.covered_files}/{result.template_files} template files covered).",
+                style="green",
+            )
+        )
+
+        return 0
+
+    error_console = Console(stderr=True)
+    error_console.print(
+        Text(
+            f"Validation failed for {shorten_home(resolved)} ({len(result.issues)} issue(s)):",
+            style="bold red",
+        )
+    )
+    for issue in result.issues:
+        details: list[str] = [f"[{issue.code}]"]
+        if issue.scenario:
+            details.append(f"({issue.scenario})")
+
+        if issue.path:
+            details.append(f"{issue.path}:")
+
+        details.append(issue.message)
+        error_console.print(Text(f"  • {' '.join(details)}", style="red"))
+
+    return 1
 
 
 def _prompt_template_name(default_name: str) -> str:
@@ -240,6 +289,18 @@ def _run_new_command(
     )
 
 
+def _run_validate_command(values: Mapping[str, object]) -> int:
+    template = values.get("template", ".")
+    if not isinstance(template, str):
+        raise SystemExit("template source must be text.")
+
+    return validate_command(
+        template,
+        as_json=bool(values.get("json", False)),
+        strict_coverage=bool(values.get("strict_coverage", True)),
+    )
+
+
 def dispatch_command(
     command: str,
     values: Mapping[str, object],
@@ -253,6 +314,8 @@ def dispatch_command(
         return _run_new_command(values, prepared)
     if command == "list":
         return list_templates()
+    if command == "validate":
+        return _run_validate_command(values)
 
     raise SystemExit(f"unknown command: {command}")
 
@@ -264,4 +327,5 @@ __all__ = [
     "generate",
     "init_template",
     "list_templates",
+    "validate_command",
 ]
