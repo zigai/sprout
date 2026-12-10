@@ -60,7 +60,7 @@ class TemplateImports:
 
             file_path = imported.__dict__.get("__file__")
             paths = (file_path,) if file_path else imported.__dict__.get("__path__", ())
-            if any(Path(path).absolute().is_relative_to(self.root) for path in paths):
+            if any(Path(path).resolve().is_relative_to(self.root) for path in paths):
                 self.modules[name] = imported
 
 
