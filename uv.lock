@@ -132,7 +132,7 @@ wheels = [
 
 [[package]]
 name = "interfacy"
-version = "0.9.1"
+version = "0.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "objinspect" },
@@ -141,11 +141,10 @@ dependencies = [
     { name = "stdl" },
     { name = "strto" },
     { name = "tomlkit" },
-    { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b1/5f/1c7c3d420753a5381d5eb260400b1babeec3d8c355420819c72d46dbdfeb/interfacy-0.9.1.tar.gz", hash = "sha256:3b24c7276cd657198c18c615f2e3210806a71f5f12f2ebfb853b65e3d6e0304f", size = 164296, upload-time = "2026-10-12T00:58:51.766Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/02/c0d1bec5ac8f85e7d66769a2eab2934ecd02b8b692924887fe20131bccd9/interfacy-0.12.0.tar.gz", hash = "sha256:6f064e6f45478100146826008dc3dd538aa2358e6076a0ae5343c1f232fec655", size = 188164, upload-time = "2026-11-30T15:33:07.548Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/84/6f/2f27fab51abc3c46df85c63f35e0790d8f0473c4c7311147fa5e590e5f0e/interfacy-0.9.1-py3-none-any.whl", hash = "sha256:da107bb061ef9e390ac67a7b127c81c2ee98aab130d4b8d6aec09ed0de279fc8", size = 216248, upload-time = "2026-10-12T00:58:50.622Z" },
+    { url = "https://files.pythonhosted.org/packages/26/3a/c4f5437f21ab68112d9fd30e591d9f60e1c0efceb983de00bcf8673d319e/interfacy-0.12.0-py3-none-any.whl", hash = "sha256:5accc88d4da8efbc3fe3661c9ad42f71aed1953c0053df21a58dc5511ae29885", size = 244068, upload-time = "2026-11-30T15:33:06.431Z" },
 ]
 
 [[package]]
@@ -327,16 +326,16 @@ wheels = [
 
 [[package]]
 name = "objinspect"
-version = "0.4.3"
+version = "1.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "docstring-parser" },
     { name = "stdl" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b1/16/d543a6e8523327bfbb80808b862c698520d21c639977625d18c48fbd33ea/objinspect-0.4.3.tar.gz", hash = "sha256:29bad637e1a4a035260c50f8fabd0390bab6346fd0c19fd07c73fdec816bbce9", size = 80456, upload-time = "2026-04-28T06:42:09.248Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/aa/8b/39fa0fa62e090b0c6ee9ba322b6d1c88d5a54107eddc97b3d1f6c564425c/objinspect-1.0.1.tar.gz", hash = "sha256:54193e9d568233082683e3e07ba30bdb493946493c0df28ddabf630a3aa08d16", size = 78432, upload-time = "2026-06-29T09:42:59.218Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3c/f9/8cbc0e59248085d457e4a45f6b50e4712a4550d3c49582d173cb5c1d70bc/objinspect-0.4.3-py3-none-any.whl", hash = "sha256:d7286862665319d179f42584e76dce1c8aaf9268f20053c6590e47b848baf5b2", size = 20677, upload-time = "2026-04-28T06:42:08.011Z" },
+    { url = "https://files.pythonhosted.org/packages/9e/f2/0f69025c14e63d27d9f93a895d5da5b24a2c15b8f504a905a0641609a76e/objinspect-1.0.1-py3-none-any.whl", hash = "sha256:8194dfe4ad32e12441482d99b3d59e64ec495ed212c0619c0428b6d6e1d1c86d", size = 20747, upload-time = "2026-06-29T09:42:58.154Z" },
 ]
 
 [[package]]
@@ -643,6 +642,7 @@ dependencies = [
     { name = "jinja2" },
     { name = "platformdirs" },
     { name = "prompt-toolkit" },
+    { name = "pyyaml" },
     { name = "rich" },
 ]
 
@@ -672,13 +672,14 @@ dev = [
 requires-dist = [
     { name = "coverage", marker = "extra == 'dev'", specifier = ">=7.14.1" },
     { name = "coverage", marker = "extra == 'test'", specifier = ">=7.14.1" },
-    { name = "interfacy", specifier = ">=0.9.1" },
+    { name = "interfacy", specifier = ">=0.12.0" },
     { name = "jinja2", specifier = ">=3.0" },
     { name = "platformdirs", specifier = ">=4.5.1" },
     { name = "prompt-toolkit", specifier = ">=3.0.52" },
     { name = "pyrefly", marker = "extra == 'dev'", specifier = ">=1.0.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.3" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=9.0.3" },
+    { name = "pyyaml", specifier = ">=6.0" },
     { name = "rattle-lint", marker = "extra == 'dev'", specifier = ">=3.4.0" },
     { name = "rich", specifier = ">=13" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.16.10" },
@@ -696,16 +697,16 @@ dev = [
 
 [[package]]
 name = "stdl"
-version = "0.7.1"
+version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "python-dateutil" },
     { name = "pyyaml" },
     { name = "toml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/6d/46/444487ec664820e0571380957d819278f24011e1de7a319de1b2fb1167eb/stdl-0.7.1.tar.gz", hash = "sha256:2977a481e92dd2ac59e9ff03c0ad92eef950c524f6f7de465c534cdf3e2863e0", size = 135456, upload-time = "2026-04-27T10:29:42.287Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5a/2e/ed10e55f5330726c0d28dbdf0a14f6b914464a9d1d34ff8fc9700a702679/stdl-0.9.0.tar.gz", hash = "sha256:231e988c9f1ef430ad6aa2f354c5b9f021a84eabab3a8bf93c6d72fde2a84b83", size = 44947, upload-time = "2026-11-16T15:29:50.578Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ca/63/d627b06ecc5a32803c0fd882272275084acb4437b54b1da731f7c9647ce4/stdl-0.7.1-py3-none-any.whl", hash = "sha256:91085c73aa30377df0bd08ab0384456bec41fda21c210058dfc8ab8a9c15e2b0", size = 44517, upload-time = "2026-04-27T10:29:41.277Z" },
+    { url = "https://files.pythonhosted.org/packages/92/2c/a23539a15eb0f8f0faf628d5312c93e4419de463dc9582a929d80c781abd/stdl-0.9.0-py3-none-any.whl", hash = "sha256:bb9510ee51d91d4247432a77535566f18e25ac38e4e060e2de13f64951eb7eb7", size = 46026, upload-time = "2026-11-16T15:29:49.259Z" },
 ]
 
 [[package]]

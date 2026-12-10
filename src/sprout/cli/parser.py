@@ -683,7 +683,7 @@ def _add_question_flags_to_parser(
             new_parser.add_argument(
                 negative_flag,
                 dest=dest,
-                help=argparse.SUPPRESS,
+                help="",
                 default=argparse.SUPPRESS,
                 action=MultiselectClearAction,
             )

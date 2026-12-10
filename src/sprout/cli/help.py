@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import argparse
 import textwrap
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -78,7 +77,7 @@ class SproutHelpRenderer:
                 continue
 
             label = _option_label(argument)
-            help_text = "" if argument.help == argparse.SUPPRESS else (argument.help or "")
+            help_text = argument.help or ""
             if argument.name in options:
                 existing_label, existing_help = options[argument.name]
                 options[argument.name] = (
