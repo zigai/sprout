@@ -40,6 +40,7 @@ class GitPostActionResult:
     git_repository_ready: bool
     initial_commit_ready: bool
     github_repository_created: bool
+    github_repository_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,8 @@ class ProjectPostActionOptions:
     remote_name: str = "origin"
     repo_name_key: str = "repo_name"
     repository_url_key: str = "repository_url"
+    timeout: float = 30.0
+    topics: tuple[str, ...] = ()
     visibility_key: str = "github_repo_visibility"
 
 
@@ -81,6 +84,7 @@ class ProjectPostActions:
         self._github_repository_url: str | None = None
         self._github_default: str | None = None
         self._remote_added = False
+        self._remote_uses_ssh = False
 
     def run(self) -> GitPostActionResult:
         if self.answers.get(self.options.create_github_repo_key) or self.answers.get(
@@ -106,6 +110,7 @@ class ProjectPostActions:
                 git_repository_ready=initial_commit_ready,
                 initial_commit_ready=initial_commit_ready,
                 github_repository_created=github_repo_created,
+                github_repository_url=self._github_repository_url,
             )
 
         if bool(self.answers.get(self.options.git_init_key)):
@@ -312,13 +317,10 @@ class ProjectPostActions:
             command.extend(["-f", f"description={description}"])
 
         git_repository_ready = self._git_repository_initialized or self.ensure_git_repo()
-        result = subprocess.run(  # noqa: S603
-            command,
-            cwd=self.destination,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        if git_repository_ready:
+            self._ensure_remote_absent()
+
+        result = self._run_command(command)
         if result.returncode != 0:
             details = result.stderr.strip() or result.stdout.strip() or "unknown error"
             self.console.print(
@@ -329,30 +331,101 @@ class ProjectPostActions:
 
             return False
 
-        clone_url = self._record_github_repository(result.stdout, repository_target)
+        remote_url = self._record_github_repository(
+            result.stdout,
+            repository_target,
+            gh_executable=gh_executable,
+        )
+        if self.options.topics and self._github_repository_id is not None:
+            self._set_github_topics(gh_executable, self.options.topics)
+
         if git_repository_ready:
-            git_executable = shutil.which("git")
-            if git_executable is None:
-                raise SproutGenerationError("Git is required to add the repository remote.")
-
-            remote = subprocess.run(  # noqa: S603
-                [git_executable, "remote", "add", self.options.remote_name, clone_url],
-                cwd=self.destination,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if remote.returncode != 0:
-                raise SproutGenerationError("Could not add the GitHub repository remote.")
-
-            self._remote_added = True
+            self._add_remote(remote_url)
 
         if not push or not git_repository_ready:
             return True
 
         return self._push_initial_commit(gh_executable)
 
-    def _record_github_repository(self, response: str, repository_target: str) -> str:
+    def _add_remote(self, remote_url: str) -> None:
+        git_executable = shutil.which("git")
+        if git_executable is None:
+            raise SproutGenerationError("Git is required to add the repository remote.")
+
+        remote = self._run_command(
+            [git_executable, "remote", "add", self.options.remote_name, remote_url]
+        )
+        if remote.returncode != 0:
+            raise SproutGenerationError("Could not add the GitHub repository remote.")
+
+        self._remote_added = True
+
+    def _run_command(
+        self,
+        command: list[str],
+        *,
+        input_text: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        try:
+            return subprocess.run(
+                command,
+                capture_output=True,
+                check=False,
+                cwd=self.destination,
+                input=input_text,
+                text=True,
+                timeout=self.options.timeout,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise SproutGenerationError(
+                f"Command timed out after {self.options.timeout:g}s: {command[0]}."
+            ) from e
+
+    def _ensure_remote_absent(self) -> None:
+        git_executable = shutil.which("git")
+        if git_executable is None:
+            return
+
+        existing = self._run_command(
+            [git_executable, "remote", "get-url", self.options.remote_name]
+        )
+        if existing.returncode == 0:
+            raise SproutGenerationError(
+                f"Git remote '{self.options.remote_name}' already exists in {self.destination}."
+            )
+
+    def _prefers_ssh_protocol(self, gh_executable: str) -> bool:
+        result = self._run_command([gh_executable, "config", "get", "git_protocol"])
+
+        return result.returncode == 0 and result.stdout.strip().lower() == "ssh"
+
+    def _set_github_topics(self, gh_executable: str, topics: tuple[str, ...]) -> None:
+        payload = json.dumps({"names": list(topics)})
+        result = self._run_command(
+            [
+                gh_executable,
+                "api",
+                "--method",
+                "PUT",
+                f"repositories/{self._github_repository_id}/topics",
+                "--input",
+                "-",
+            ],
+            input_text=payload,
+        )
+        if result.returncode != 0:
+            details = result.stderr.strip() or result.stdout.strip() or "unknown error"
+            self.console.print(
+                f"[yellow]Failed to add GitHub repository topics: {details}[/yellow]"
+            )
+
+    def _record_github_repository(
+        self,
+        response: str,
+        repository_target: str,
+        *,
+        gh_executable: str | None = None,
+    ) -> str:
         try:
             repository = json.loads(response)
         except json.JSONDecodeError as e:
@@ -373,6 +446,8 @@ class ProjectPostActions:
         self._github_repository_created = True
         repository_url = repository.get("html_url")
         clone_url = repository.get("clone_url")
+        ssh_url = repository.get("ssh_url")
+
         if (
             not isinstance(repository_url, str)
             or not repository_url
@@ -387,6 +462,17 @@ class ProjectPostActions:
             branch if isinstance(branch, str) and branch and branch != "null" else None
         )
 
+        if (
+            gh_executable is not None
+            and isinstance(ssh_url, str)
+            and ssh_url
+            and self._prefers_ssh_protocol(gh_executable)
+        ):
+            self._remote_uses_ssh = True
+            return ssh_url
+
+        self._remote_uses_ssh = False
+
         return clone_url
 
     def _github_create_endpoint(
@@ -395,12 +481,8 @@ class ProjectPostActions:
         endpoint = "user/repos"
         if "/" in repository_target:
             owner, repository_name = repository_target.split("/", 1)
-            owner_result = subprocess.run(  # noqa: S603
-                [gh_executable, "api", f"users/{owner}", "--jq", ".type"],
-                cwd=self.destination,
-                capture_output=True,
-                text=True,
-                check=False,
+            owner_result = self._run_command(
+                [gh_executable, "api", f"users/{owner}", "--jq", ".type"]
             )
             if owner_result.returncode != 0:
                 raise SproutGenerationError("Could not resolve the GitHub repository owner.")
@@ -408,13 +490,7 @@ class ProjectPostActions:
             if owner_result.stdout.strip() == "Organization":
                 endpoint = f"orgs/{owner}/repos"
             else:
-                login = subprocess.run(  # noqa: S603
-                    [gh_executable, "api", "user", "--jq", ".login"],
-                    cwd=self.destination,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                login = self._run_command([gh_executable, "api", "user", "--jq", ".login"])
                 if login.returncode != 0 or login.stdout.strip().casefold() != owner.casefold():
                     raise SproutGenerationError("Repository owner is not the authenticated user.")
         else:
@@ -428,18 +504,14 @@ class ProjectPostActions:
             raise SproutGenerationError("GitHub CLI is unavailable for cleanup.")
 
         # Use the creation ID so a renamed or reused repository name cannot change the target.
-        result = subprocess.run(  # noqa: S603
+        result = self._run_command(
             [
                 gh_executable,
                 "api",
                 "--method",
                 "DELETE",
                 f"repositories/{self._github_repository_id}",
-            ],
-            cwd=self.destination,
-            capture_output=True,
-            text=True,
-            check=False,
+            ]
         )
         if result.returncode != 0:
             raise SproutGenerationError(
@@ -473,24 +545,20 @@ class ProjectPostActions:
         if git_executable is None:
             return False
 
-        credential_helper = f"!{shlex.quote(gh_executable)} auth git-credential"
-        push_result = subprocess.run(  # noqa: S603
-            [
-                git_executable,
-                "-c",
-                "credential.helper=",
-                "-c",
-                f"credential.helper={credential_helper}",
-                "push",
-                "--set-upstream",
-                self.options.remote_name,
-                "HEAD",
-            ],
-            cwd=self.destination,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        push_command = [git_executable]
+        if not self._remote_uses_ssh:
+            credential_helper = f"!{shlex.quote(gh_executable)} auth git-credential"
+            push_command.extend(
+                [
+                    "-c",
+                    "credential.helper=",
+                    "-c",
+                    f"credential.helper={credential_helper}",
+                ]
+            )
+
+        push_command.extend(["push", "--set-upstream", self.options.remote_name, "HEAD"])
+        push_result = self._run_command(push_command)
         if push_result.returncode != 0:
             details = push_result.stderr.strip() or push_result.stdout.strip() or "unknown error"
             self.console.print(
@@ -505,7 +573,7 @@ class ProjectPostActions:
         return True
 
     def _set_github_default_branch(self, gh_executable: str, branch: str) -> None:
-        result = subprocess.run(  # noqa: S603
+        result = self._run_command(
             [
                 gh_executable,
                 "api",
@@ -514,11 +582,7 @@ class ProjectPostActions:
                 f"repositories/{self._github_repository_id}",
                 "-f",
                 f"default_branch={branch}",
-            ],
-            cwd=self.destination,
-            capture_output=True,
-            text=True,
-            check=False,
+            ]
         )
         if result.returncode != 0:
             details = result.stderr.strip() or result.stdout.strip() or "unknown error"
@@ -644,6 +708,7 @@ def run_git_post_actions(
     default_visibility: GitHubVisibility = "private",
     commit_message: str = "chore: initialize project",
     initial_branch: str | None = None,
+    topics: tuple[str, ...] = (),
 ) -> GitPostActionResult:
     options = ProjectPostActionOptions(
         commit_message=commit_message,
@@ -655,15 +720,18 @@ def run_git_post_actions(
         initial_branch=initial_branch,
         repo_name_key=repo_name_key,
         repository_url_key=repository_url_key,
+        topics=topics,
         visibility_key=visibility_key,
     )
 
-    return ProjectPostActions(
+    actions = ProjectPostActions(
         destination,
         answers,
         console=console,
         options=options,
-    ).run()
+    )
+    with actions.generation():
+        return actions.run()
 
 
 def _normalise_visibility(value: str, *, default: GitHubVisibility) -> GitHubVisibility:

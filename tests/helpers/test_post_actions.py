@@ -37,12 +37,18 @@ def test_run_git_post_actions_creates_initial_commit_and_github_repo(
         check: bool = False,
         capture_output: bool = False,
         text: bool = False,
+        timeout: float | None = None,
+        input: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        del timeout, input
         assert cwd == (None if command[1:3] == ["var", "GIT_DEFAULT_BRANCH"] else tmp_path)
         assert check is False
         commands.append(command)
 
         if command[0] == "/usr/bin/gh":
+            if command[1:3] == ["config", "get"]:
+                return subprocess.CompletedProcess(command, 0, "https\n", "")
+
             output = (
                 json.dumps(
                     {
@@ -56,6 +62,9 @@ def test_run_git_post_actions_creates_initial_commit_and_github_repo(
                 else ("Organization" if command[2].startswith("users/") else "")
             )
             return subprocess.CompletedProcess(command, 0, output, "")
+
+        if command[:3] == ["/usr/bin/git", "remote", "get-url"]:
+            return subprocess.CompletedProcess(command, 2, "", "No such remote")
 
         returncode = 1 if command[:4] == ["/usr/bin/git", "diff", "--cached", "--quiet"] else 0
 
@@ -196,16 +205,24 @@ def test_run_git_post_actions_keeps_local_default_branch_and_updates_github_defa
         check: bool = False,
         capture_output: bool = False,
         text: bool = False,
+        timeout: float | None = None,
+        input: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        del timeout, input
         assert cwd == (None if command[1:3] == ["var", "GIT_DEFAULT_BRANCH"] else tmp_path)
         assert check is False
         commands.append(command)
 
         if command[:3] == ["/usr/bin/git", "init", "-b"]:
             (tmp_path / ".git").mkdir()
+        if command[:3] == ["/usr/bin/git", "remote", "get-url"]:
+            return subprocess.CompletedProcess(command, 2, "", "No such remote")
         if command[:4] == ["/usr/bin/git", "diff", "--cached", "--quiet"]:
             return subprocess.CompletedProcess(command, 1, "", "")
         if command[0] == "/usr/bin/gh":
+            if command[1:3] == ["config", "get"]:
+                return subprocess.CompletedProcess(command, 0, "https\n", "")
+
             return subprocess.CompletedProcess(
                 command, 0, _fake_github_response(command, default_branch="trunk"), ""
             )
