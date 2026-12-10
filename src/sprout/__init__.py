@@ -10,11 +10,17 @@ from sprout.errors import (
     SproutTemplateSourceError,
 )
 from sprout.execution import execute_manifest
-from sprout.extensions import CurrentYearExtension, GitDefaultsExtension, build_environment
+from sprout.extensions import (
+    CurrentYearExtension,
+    GitDefaultsExtension,
+    LicenseExtension,
+    build_environment,
+)
 from sprout.helpers import (
     COMMON_LICENSE_CHOICES,
     NO_LICENSE,
     SPDX_LICENSE_CHOICES,
+    SPDX_LICENSE_EXPRESSION_MAP,
     UNLICENSED_LICENSE_VALUE,
     GitHubRepository,
     GitPostActionResult,
@@ -34,6 +40,7 @@ from sprout.helpers import (
     repository_git_url,
     run_git_post_actions,
     should_skip_license_file,
+    spdx_license_expression,
     validate_github_repository_url,
     validate_npm_package_name,
     validate_repository_name,
@@ -72,6 +79,7 @@ __all__ = [
     "DEFAULT_THEME",
     "NO_LICENSE",
     "SPDX_LICENSE_CHOICES",
+    "SPDX_LICENSE_EXPRESSION_MAP",
     "UNLICENSED_LICENSE_VALUE",
     "YES_NO_CHOICES",
     "CompactStyle",
@@ -82,6 +90,7 @@ __all__ = [
     "GitHubRepository",
     "GitPostActionResult",
     "Hints",
+    "LicenseExtension",
     "ListOptions",
     "Manifest",
     "ManifestContext",
@@ -125,6 +134,7 @@ __all__ = [
     "repository_git_url",
     "run_git_post_actions",
     "should_skip_license_file",
+    "spdx_license_expression",
     "supports_live_interaction",
     "validate_github_repository_url",
     "validate_npm_package_name",

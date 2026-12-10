@@ -13,10 +13,12 @@ from sprout.helpers.licenses import (
     COMMON_LICENSE_CHOICES,
     NO_LICENSE,
     SPDX_LICENSE_CHOICES,
+    SPDX_LICENSE_EXPRESSION_MAP,
     UNLICENSED_LICENSE_VALUE,
     package_license_value,
     render_license_text,
     should_skip_license_file,
+    spdx_license_expression,
 )
 from sprout.helpers.post_actions import (
     GitPostActionResult,
@@ -46,6 +48,7 @@ __all__ = [
     "REPOSITORY_NAME_PATTERN",
     "SEMVER_PATTERN",
     "SPDX_LICENSE_CHOICES",
+    "SPDX_LICENSE_EXPRESSION_MAP",
     "UNLICENSED_LICENSE_VALUE",
     "GitHubRepository",
     "GitPostActionResult",
@@ -65,6 +68,7 @@ __all__ = [
     "repository_git_url",
     "run_git_post_actions",
     "should_skip_license_file",
+    "spdx_license_expression",
     "validate_github_repository_url",
     "validate_npm_package_name",
     "validate_repository_name",

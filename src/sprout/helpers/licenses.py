@@ -1,10 +1,60 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from importlib import resources
 from string import Template
 
 NO_LICENSE = "None"
 UNLICENSED_LICENSE_VALUE = "UNLICENSED"
+
+SPDX_LICENSE_EXPRESSION_MAP: dict[str, str] = {
+    "AGPL-3.0": "AGPL-3.0-only",
+    "GPL-2.0": "GPL-2.0-only",
+    "GPL-3.0": "GPL-3.0-only",
+    "LGPL-2.1": "LGPL-2.1-only",
+    "LGPL-3.0": "LGPL-3.0-only",
+}
+_SPDX_TEMPLATE_ALIASES: dict[str, str] = {
+    canonical: legacy for legacy, canonical in SPDX_LICENSE_EXPRESSION_MAP.items()
+}
+_BUNDLED_LICENSE_IDS: frozenset[str] = frozenset(
+    {
+        "AFL-3.0",
+        "AGPL-3.0",
+        "Apache-2.0",
+        "Artistic-2.0",
+        "BSD-2-Clause",
+        "BSD-3-Clause",
+        "BSD-3-Clause-Clear",
+        "BSL-1.0",
+        "CC-BY-4.0",
+        "CC-BY-SA-4.0",
+        "CC0-1.0",
+        "ECL-2.0",
+        "EPL-1.0",
+        "EPL-2.0",
+        "EUPL-1.1",
+        "EUPL-1.2",
+        "GPL-2.0",
+        "GPL-3.0",
+        "ISC",
+        "LGPL-2.1",
+        "LGPL-3.0",
+        "LPPL-1.3c",
+        "MIT",
+        "MPL-2.0",
+        "MS-PL",
+        "MS-RL",
+        "NCSA",
+        "OFL-1.1",
+        "OSL-3.0",
+        "PostgreSQL",
+        "Unlicense",
+        "WTFPL",
+        "Zlib",
+    }
+)
 
 COMMON_LICENSE_CHOICES: tuple[tuple[str, str], ...] = (
     (NO_LICENSE, "No license"),
@@ -96,9 +146,17 @@ def package_license_value(
     return none_value if selected == NO_LICENSE else selected
 
 
+def spdx_license_expression(license_name: str | None) -> str:
+    selected = NO_LICENSE if not license_name else license_name.strip()
+    if not selected or selected == NO_LICENSE:
+        return ""
+
+    return SPDX_LICENSE_EXPRESSION_MAP.get(selected, selected)
+
+
 def should_skip_license_file(
     relative_path: str,
-    answers: dict[str, object],
+    answers: Mapping[str, object],
     *,
     license_key: str = "copyright_license",
 ) -> bool:
@@ -110,18 +168,40 @@ def render_license_text(
     copyright_holder: str,
     *,
     year: int | None = None,
+    email: str = "",
+    project: str = "",
+    repository_url: str = "",
 ) -> str:
     selected = license_name.strip()
     if selected == NO_LICENSE:
         return ""
 
-    template = LICENSE_TEMPLATES.get(selected)
+    template = _load_license_template(selected)
     if template is None:
         raise ValueError(f"license text is not bundled for {selected}.")
 
     resolved_year = year if year is not None else datetime.now(tz=UTC).year
+    cleaned_email = email.strip()
+    email_suffix = f" ({cleaned_email})" if cleaned_email else ""
 
-    return template.substitute(year=resolved_year, holder=copyright_holder)
+    return template.substitute(
+        year=resolved_year,
+        holder=copyright_holder or "Project contributors",
+        email_suffix=email_suffix,
+        project=project,
+        repository_url=repository_url,
+    )
+
+
+def _load_license_template(license_name: str) -> Template | None:
+    resolved_name = _SPDX_TEMPLATE_ALIASES.get(license_name, license_name)
+    if resolved_name in _BUNDLED_LICENSE_IDS:
+        data_file = resources.files("sprout.helpers").joinpath(
+            "license_data", f"{resolved_name}.txt"
+        )
+        return Template(data_file.read_text(encoding="utf-8"))
+
+    return LICENSE_TEMPLATES.get(license_name)
 
 
 __all__ = [
@@ -129,8 +209,10 @@ __all__ = [
     "LICENSE_TEMPLATES",
     "NO_LICENSE",
     "SPDX_LICENSE_CHOICES",
+    "SPDX_LICENSE_EXPRESSION_MAP",
     "UNLICENSED_LICENSE_VALUE",
     "package_license_value",
     "render_license_text",
     "should_skip_license_file",
+    "spdx_license_expression",
 ]
