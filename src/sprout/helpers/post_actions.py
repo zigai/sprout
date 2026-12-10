@@ -169,7 +169,7 @@ class ProjectPostActions:
         if git_executable is None:
             raise SproutGenerationError("Git is required to resolve the project's branch.")
 
-        result = subprocess.run(  # noqa: S603
+        result = subprocess.run(
             [git_executable, "symbolic-ref", "--short", "HEAD"],
             cwd=self.destination,
             capture_output=True,
@@ -197,7 +197,7 @@ class ProjectPostActions:
             return True
 
         branch = self.options.initial_branch or get_default_branch()
-        result = subprocess.run(  # noqa: S603
+        result = subprocess.run(
             [git_executable, "init", "-b", branch],
             cwd=self.destination,
             check=False,
@@ -218,7 +218,7 @@ class ProjectPostActions:
         if resolved_git is None:
             return False
 
-        result = subprocess.run(  # noqa: S603
+        result = subprocess.run(
             [resolved_git, "rev-parse", "--verify", "HEAD"],
             cwd=self.destination,
             check=False,
@@ -236,7 +236,7 @@ class ProjectPostActions:
         if not self.ensure_git_repo():
             return False
 
-        add_result = subprocess.run(  # noqa: S603
+        add_result = subprocess.run(
             [git_executable, "add", "--all"],
             cwd=self.destination,
             check=False,
@@ -251,7 +251,7 @@ class ProjectPostActions:
 
             return self.has_git_commits(git_executable=git_executable)
 
-        staged_diff_result = subprocess.run(  # noqa: S603
+        staged_diff_result = subprocess.run(
             [git_executable, "diff", "--cached", "--quiet", "--exit-code"],
             cwd=self.destination,
             check=False,
@@ -453,7 +453,7 @@ class ProjectPostActions:
             if git_executable is None:
                 raise SproutGenerationError("Git is unavailable to remove the local remote.")
 
-            remote = subprocess.run(  # noqa: S603
+            remote = subprocess.run(
                 [git_executable, "remote", "remove", self.options.remote_name],
                 cwd=self.destination,
                 capture_output=True,
@@ -541,7 +541,7 @@ class ProjectPostActions:
 
         commit_command.extend(["commit", "-m", self.options.commit_message])
 
-        commit_result = subprocess.run(  # noqa: S603
+        commit_result = subprocess.run(
             commit_command,
             cwd=self.destination,
             check=False,

@@ -118,7 +118,7 @@ def _clone(
 
     for command in commands:
         try:
-            subprocess.run(  # noqa: S603 - validated git clone invocation
+            subprocess.run(
                 command,
                 check=True,
                 capture_output=True,

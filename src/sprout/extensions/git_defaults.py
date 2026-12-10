@@ -16,7 +16,7 @@ def get_default_branch() -> str:
         raise SproutGenerationError("Git is required to resolve the default branch.")
 
     try:
-        result = subprocess.run(  # noqa: S603
+        result = subprocess.run(
             [git_executable, "var", "GIT_DEFAULT_BRANCH"],
             capture_output=True,
             text=True,
@@ -77,7 +77,7 @@ def _query_git_config(key: str) -> str:
         return ""
 
     try:
-        result = subprocess.run(  # noqa: S603
+        result = subprocess.run(
             [git_executable, "config", "--get", key],
             capture_output=True,
             text=True,
@@ -98,7 +98,7 @@ def _query_local_git_remotes() -> list[str]:
         return []
 
     try:
-        result = subprocess.run(  # noqa: S603
+        result = subprocess.run(
             [git_executable, "config", "--local", "--get-regexp", r"^remote\..*\.url$"],
             capture_output=True,
             text=True,
