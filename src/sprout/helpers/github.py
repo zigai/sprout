@@ -8,7 +8,11 @@ from dataclasses import dataclass
 from functools import lru_cache
 from urllib.parse import urlsplit, urlunsplit
 
+from sprout.process import run_subprocess
+
 GITHUB_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+_GITHUB_OWNER_PATTERN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]*[A-Za-z0-9])?$")
+_GITHUB_REPO_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 GITHUB_REPOSITORY_PATTERN = re.compile(
     r"^https://github\.com/(?P<owner>[^/]+)/(?P<repo>[^/]+?)(?:\.git)?/?$"
 )
@@ -63,6 +67,14 @@ def github_repository_url(owner: str, repo: str) -> str:
 
 def parse_github_repository_url(value: str) -> GitHubRepository | None:
     cleaned = value.strip()
+    if cleaned.startswith(("https://", "ssh://")):
+        try:
+            parsed = urlsplit(cleaned)
+        except ValueError:
+            return None
+
+        cleaned = urlunsplit(parsed._replace(query="", fragment=""))
+
     for pattern in (
         GITHUB_REPOSITORY_PATTERN,
         GITHUB_SSH_REPOSITORY_PATTERN,
@@ -72,7 +84,16 @@ def parse_github_repository_url(value: str) -> GitHubRepository | None:
         if match is None:
             continue
 
-        return GitHubRepository(owner=match.group("owner"), name=match.group("repo"))
+        owner = match.group("owner")
+        name = match.group("repo")
+        if (
+            _GITHUB_OWNER_PATTERN.fullmatch(owner) is None
+            or _GITHUB_REPO_PATTERN.fullmatch(name) is None
+            or name in {".", ".."}
+        ):
+            return None
+
+        return GitHubRepository(owner=owner, name=name)
 
     return None
 
@@ -173,12 +194,10 @@ def _query_gh_username() -> str:
         return ""
 
     try:
-        result = subprocess.run(
+        result = run_subprocess(
             [gh_executable, "api", "user", "--jq", ".login"],
-            check=False,
-            capture_output=True,
-            text=True,
             timeout=5,
+            subprocess_run=subprocess.run,
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""

@@ -118,6 +118,58 @@ def test_create_template_scaffold_translates_filesystem_failure(
     assert raised.value.__cause__ is cause
 
 
+def test_create_template_scaffold_leaves_no_partial_files_when_template_dir_blocked(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "template-source"
+    root.mkdir()
+    (root / "template").write_text("blocks scaffold dir\n", encoding="utf-8")
+
+    with pytest.raises(SproutScaffoldError):
+        create_template_scaffold(root)
+
+    assert not (root / "sprout.py").exists()
+
+
+def test_create_template_scaffold_rolls_back_manifest_if_second_write_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "template-source"
+    root.mkdir()
+    original_open = Path.open
+    readme_target = root / "template" / "README.md.jinja"
+
+    def fail_on_readme(
+        self: Path,
+        mode: str = "r",
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> IO[str] | IO[bytes]:
+        if self == readme_target:
+            raise OSError("disk full")
+
+        return original_open(self, mode, buffering, encoding, errors, newline)
+
+    monkeypatch.setattr(Path, "open", fail_on_readme)
+
+    with pytest.raises(SproutScaffoldError):
+        create_template_scaffold(root)
+
+    assert not (root / "sprout.py").exists()
+    assert not (root / "template").exists()
+
+
+def test_init_and_add_reject_unknown_user_paths_cleanly() -> None:
+    with pytest.raises(SystemExit, match="home directory"):
+        main(["init", "~nosuchuser999/scaffold"])
+
+    with pytest.raises(SystemExit, match="home directory"):
+        main(["add", "~nosuchuser999/tpl", "--name", "demo"])
+
+
 def test_initialized_scaffold_generates_a_project(tmp_path: Path) -> None:
     root = tmp_path / "template-source"
     destination = tmp_path / "generated"

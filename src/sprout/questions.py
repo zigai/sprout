@@ -14,7 +14,16 @@ from sprout.helpers.github import (
 from sprout.helpers.licenses import NO_LICENSE, SPDX_LICENSE_CHOICES
 from sprout.helpers.post_actions import GitHubVisibility
 from sprout.helpers.validators import validate_github_repository_url, validate_repository_url
-from sprout.prompt.question import AnswerMap, ChoicesType, DefaultFactory, DefaultValue, Question
+from sprout.manifest import CliBooleanStyle
+from sprout.prompt.question import (
+    YES_NO_CHOICES,
+    AnswerMap,
+    ChoicesType,
+    DefaultFactory,
+    DefaultValue,
+    Question,
+    parse_yes_no,
+)
 from sprout.prompt.validation import ValidatorType
 
 
@@ -204,6 +213,20 @@ def skip_workflows(
     return required not in selected
 
 
+def question_flag_name(key: str) -> str:
+    cleaned = key.strip().replace("_", "-")
+    cleaned = re.sub(r"[^0-9a-zA-Z-]", "-", cleaned)
+    cleaned = cleaned.strip("-")
+
+    return cleaned.lower() or "question"
+
+
+def is_yes_no_question(question: Question) -> bool:
+    choices = question.resolve_choices({}) if not callable(question.choices) else None
+
+    return question.parser is parse_yes_no and list(choices or ()) == list(YES_NO_CHOICES)
+
+
 def sanitize_question_key(key: str) -> str:
     cleaned = re.sub(r"[^0-9a-zA-Z_]", "_", key)
     cleaned = re.sub(r"_+", "_", cleaned)
@@ -216,21 +239,43 @@ def sanitize_question_key(key: str) -> str:
     return cleaned
 
 
-def question_cli_destinations(questions: Sequence[Question]) -> dict[str, str]:
-    reserved = {"template", "destination", "force", "help"}
+def question_cli_destinations(
+    questions: Sequence[Question],
+    *,
+    cli_boolean_style: CliBooleanStyle = "flags",
+) -> dict[str, str]:
+    reserved_dests = {"template", "destination", "force", "help"}
+    reserved_flags = {"-h", "--help", "--force"}
     used_dests: set[str] = set()
+    used_flags: set[str] = set()
     destinations: dict[str, str] = {}
 
     for question in questions:
+        flag_name = question_flag_name(question.key)
+        flag = f"--{flag_name}"
         dest = sanitize_question_key(question.key)
-        if dest in reserved:
-            continue
+        option_strings = [flag]
+        if question.multiselect or (cli_boolean_style == "flags" and is_yes_no_question(question)):
+            option_strings.append(f"--no-{flag_name}")
+
+        if dest in reserved_dests or any(option in reserved_flags for option in option_strings):
+            raise SproutManifestError(
+                f"question key {question.key!r} produces reserved CLI flag {flag}."
+            )
         if dest in used_dests:
             raise SproutManifestError(
-                f"question key {question.key!r} collides with another CLI key."
+                f"question key {question.key!r} (CLI flag {flag}) collides with another CLI key."
             )
 
+        for option in option_strings:
+            if option in used_flags:
+                raise SproutManifestError(
+                    f"question key {question.key!r} produces CLI flag {option}, "
+                    "which collides with another question."
+                )
+
         used_dests.add(dest)
+        used_flags.update(option_strings)
         destinations[question.key] = dest
 
     return destinations
@@ -240,8 +285,10 @@ __all__ = [
     "author_questions",
     "description_question",
     "git_questions",
+    "is_yes_no_question",
     "license_question",
     "question_cli_destinations",
+    "question_flag_name",
     "repository_url_question",
     "sanitize_question_key",
     "skip_workflows",

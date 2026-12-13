@@ -15,6 +15,7 @@ from sprout.cli.parser import (
     resolve_registered_template,
 )
 from sprout.display import shorten_home
+from sprout.errors import SproutGenerationError, SproutScaffoldError
 from sprout.execution import execute_manifest, normalize_created_paths, summarize
 from sprout.manifest_loader import load_manifest
 from sprout.prompt.question import DefaultValue, Question
@@ -70,7 +71,13 @@ def generate(
 
 def init_template(directory: str | Path = ".") -> int:
     """Create a minimal Sprout template scaffold."""
-    root = Path(directory).expanduser().resolve()
+    try:
+        root = Path(directory).expanduser().resolve()
+    except RuntimeError as e:
+        raise SproutScaffoldError(
+            f"cannot determine home directory for scaffold directory '{directory}'."
+        ) from e
+
     created = create_template_scaffold(root)
     summarize(normalize_created_paths(created, root), root)
 
@@ -212,7 +219,13 @@ def _run_generate(
     initial_answers: dict[str, DefaultValue] | None,
     prepared: PreparedTemplate | None,
 ) -> int:
-    destination_path = Path(destination).expanduser().resolve()
+    try:
+        destination_path = Path(destination).expanduser().resolve()
+    except RuntimeError as e:
+        raise SproutGenerationError(
+            f"cannot determine home directory for destination '{destination}'."
+        ) from e
+
     args = TemplateCliArgs(
         template_src=template,
         destination=destination_path,
@@ -276,7 +289,11 @@ def _run_new_command(
 
     cli_answers: dict[str, DefaultValue] = {}
     if prepared is not None:
-        for key, dest in question_cli_destinations(prepared.questions).items():
+        destinations = question_cli_destinations(
+            prepared.questions,
+            cli_boolean_style=prepared.manifest.cli_boolean_style,
+        )
+        for key, dest in destinations.items():
             if dest in values:
                 cli_answers[key] = values[dest]
 

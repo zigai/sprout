@@ -15,8 +15,10 @@ from sprout.cli.parser import (
     build_cli_parser,
     sanitize_question_key,
 )
+from sprout.errors import SproutGenerationError, SproutManifestError
 from sprout.manifest import Manifest
 from sprout.prompt.question import Question
+from sprout.questions import question_cli_destinations
 from sprout.template_source import TemplateSource
 from tests.support.template_factory import TemplateFactory
 
@@ -256,7 +258,6 @@ def test_build_cli_parser_adds_question_flags() -> None:
             choices=lambda _answers: [("x", "X")],
         ),
         Question(key="tags", prompt="Tags", multiselect=True),
-        Question(key="force", prompt="Reserved key should be skipped"),
     ]
     parser = build_cli_parser(_prepared_template(questions))
 
@@ -284,6 +285,59 @@ def test_build_cli_parser_adds_question_flags() -> None:
     assert parsed.new.dynamic == "anything"
     assert parsed.new.tags == ["a", "b"]
     assert parsed.new.force is True
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["template", "destination", "force", "help", "-force", "force!", "Help!"],
+)
+def test_question_cli_destinations_rejects_reserved_keys_and_flags(key: str) -> None:
+    with pytest.raises(SproutManifestError, match=key):
+        question_cli_destinations([Question(key=key, prompt="Question")])
+
+
+@pytest.mark.parametrize(
+    "questions",
+    [
+        [Question(key="Foo", prompt="First"), Question(key="foo", prompt="Second")],
+        [
+            Question.yes_no(key="debug", prompt="Debug?"),
+            Question(key="no_debug", prompt="No debug"),
+        ],
+    ],
+    ids=["case-only", "boolean-negation"],
+)
+def test_question_cli_destinations_rejects_flag_collisions(questions: list[Question]) -> None:
+    with pytest.raises(SproutManifestError, match="collid"):
+        question_cli_destinations(questions)
+
+
+def test_main_rejects_reserved_or_colliding_question_flags(
+    make_template: TemplateFactory,
+    tmp_path: Path,
+) -> None:
+    template_root = make_template(
+        """
+        from sprout import Question
+
+        questions = [Question.yes_no(key="-force", prompt="Force?")]
+        """
+    )
+
+    with pytest.raises(SystemExit, match="--force"):
+        main(["new", str(template_root), str(tmp_path / "out")])
+
+
+def test_main_rejects_unknown_user_destination_cleanly(
+    make_template: TemplateFactory,
+) -> None:
+    template_root = make_template("questions = []")
+
+    with pytest.raises(SproutGenerationError, match="home directory"):
+        _extract_template_destination([str(template_root), "~nosuchuser1234/out"])
+
+    with pytest.raises(SystemExit, match="home directory"):
+        main(["new", str(template_root), "~nosuchuser1234/out"])
 
 
 def test_build_cli_parser_enforces_static_choices() -> None:

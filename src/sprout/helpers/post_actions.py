@@ -16,6 +16,7 @@ from rich.theme import Theme
 from sprout.errors import SproutGenerationError
 from sprout.extensions.git_defaults import get_default_branch
 from sprout.helpers.github import github_repository_target, is_github_repository_url
+from sprout.process import run_subprocess
 
 GitHubVisibility = Literal["private", "public"]
 _DEFAULT_CONSOLE = Console(
@@ -174,13 +175,7 @@ class ProjectPostActions:
         if git_executable is None:
             raise SproutGenerationError("Git is required to resolve the project's branch.")
 
-        result = subprocess.run(
-            [git_executable, "symbolic-ref", "--short", "HEAD"],
-            cwd=self.destination,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        result = self._run_command([git_executable, "symbolic-ref", "--short", "HEAD"])
         branch = result.stdout.strip()
         if result.returncode != 0 or not branch:
             raise SproutGenerationError("Could not resolve the project's Git branch.")
@@ -202,13 +197,7 @@ class ProjectPostActions:
             return True
 
         branch = self.options.initial_branch or get_default_branch()
-        result = subprocess.run(
-            [git_executable, "init", "-b", branch],
-            cwd=self.destination,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        result = self._run_command([git_executable, "init", "-b", branch])
         if result.returncode == 0:
             self._git_repository_initialized = True
             return True
@@ -223,13 +212,7 @@ class ProjectPostActions:
         if resolved_git is None:
             return False
 
-        result = subprocess.run(
-            [resolved_git, "rev-parse", "--verify", "HEAD"],
-            cwd=self.destination,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        result = self._run_command([resolved_git, "rev-parse", "--verify", "HEAD"])
 
         return result.returncode == 0
 
@@ -241,27 +224,17 @@ class ProjectPostActions:
         if not self.ensure_git_repo():
             return False
 
-        add_result = subprocess.run(
-            [git_executable, "add", "--all"],
-            cwd=self.destination,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        add_result = self._run_command([git_executable, "add", "--all"])
         if add_result.returncode != 0:
             details = add_result.stderr.strip() or add_result.stdout.strip() or "unknown error"
             self.console.print(
                 f"[yellow]Failed to stage files for initial commit: {details}[/yellow]"
             )
 
-            return self.has_git_commits(git_executable=git_executable)
+            return False
 
-        staged_diff_result = subprocess.run(
-            [git_executable, "diff", "--cached", "--quiet", "--exit-code"],
-            cwd=self.destination,
-            check=False,
-            capture_output=True,
-            text=True,
+        staged_diff_result = self._run_command(
+            [git_executable, "diff", "--cached", "--quiet", "--exit-code"]
         )
         if staged_diff_result.returncode == 0:
             return self.has_git_commits(git_executable=git_executable)
@@ -274,7 +247,7 @@ class ProjectPostActions:
             )
             self.console.print(f"[yellow]Failed to inspect staged changes: {details}[/yellow]")
 
-            return self.has_git_commits(git_executable=git_executable)
+            return False
 
         return self._commit_staged_changes(git_executable)
 
@@ -367,14 +340,12 @@ class ProjectPostActions:
         input_text: str | None = None,
     ) -> subprocess.CompletedProcess[str]:
         try:
-            return subprocess.run(
+            return run_subprocess(
                 command,
-                capture_output=True,
-                check=False,
                 cwd=self.destination,
-                input=input_text,
-                text=True,
+                input_text=input_text,
                 timeout=self.options.timeout,
+                subprocess_run=subprocess.run,
             )
         except subprocess.TimeoutExpired as e:
             raise SproutGenerationError(
@@ -428,13 +399,19 @@ class ProjectPostActions:
     ) -> str:
         try:
             repository = json.loads(response)
-        except json.JSONDecodeError as e:
+        except (json.JSONDecodeError, ValueError, RecursionError) as e:
             raise SproutGenerationError(
                 f"GitHub returned an invalid create response for {repository_target}; "
                 "creation may have succeeded. Check this resource manually."
             ) from e
 
-        repository_id = repository.get("id") if isinstance(repository, dict) else None
+        if not isinstance(repository, dict):
+            raise SproutGenerationError(
+                f"GitHub returned an invalid create response for {repository_target}; "
+                "creation may have succeeded. Check this resource manually."
+            )
+
+        repository_id = repository.get("id")
         if type(repository_id) is not int or repository_id <= 0:
             raise SproutGenerationError(
                 f"GitHub returned no repository ID after creating {repository_target}; "
@@ -525,12 +502,8 @@ class ProjectPostActions:
             if git_executable is None:
                 raise SproutGenerationError("Git is unavailable to remove the local remote.")
 
-            remote = subprocess.run(
-                [git_executable, "remote", "remove", self.options.remote_name],
-                cwd=self.destination,
-                capture_output=True,
-                text=True,
-                check=False,
+            remote = self._run_command(
+                [git_executable, "remote", "remove", self.options.remote_name]
             )
             if remote.returncode != 0:
                 raise SproutGenerationError(
@@ -605,20 +578,14 @@ class ProjectPostActions:
 
         commit_command.extend(["commit", "-m", self.options.commit_message])
 
-        commit_result = subprocess.run(
-            commit_command,
-            cwd=self.destination,
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        commit_result = self._run_command(commit_command)
         if commit_result.returncode == 0:
             return True
 
         details = commit_result.stderr.strip() or commit_result.stdout.strip() or "unknown error"
         self.console.print(f"[yellow]Failed to create initial commit: {details}[/yellow]")
 
-        return self.has_git_commits(git_executable=git_executable)
+        return False
 
 
 def ensure_git_repo(

@@ -324,3 +324,109 @@ def should_skip_file(relative_path, answers):
 
     assert main(["validate", str(bad), "--no-strict-coverage"]) == 0
     assert "Validated" in capsys.readouterr().out
+
+
+def test_validate_template_accepts_yaml_streams_and_rejects_broken_later_documents(
+    tmp_path: Path,
+) -> None:
+    good = _write_template(
+        tmp_path / "good-stream",
+        "questions = []\n",
+        {"stream.yaml": "a: 1\n---\nb: 2\n"},
+    )
+    bad = _write_template(
+        tmp_path / "bad-stream",
+        "questions = []\n",
+        {"stream.yaml": "a: 1\n---\nkey: [unclosed\n"},
+    )
+
+    good_result = validate_template(good)
+    bad_result = validate_template(bad)
+
+    assert good_result.ok
+    assert any(
+        issue.code == "config_syntax" and issue.path == "stream.yaml" for issue in bad_result.issues
+    )
+
+
+def test_validate_template_allows_github_expressions_outside_rendered_workflows(
+    tmp_path: Path,
+) -> None:
+    root = _write_template(
+        tmp_path / "gh-expr",
+        """
+from sprout import Question
+
+questions = [Question(key="name", prompt="Name", default="demo")]
+""".strip()
+        + "\n",
+        {
+            ".github/workflows/ci.yml": "on: workflow_dispatch\nrun: echo ${{ github.event.inputs.name }}\n",
+            "action.yml.jinja": "run: echo {% raw %}${{ inputs.name }}{% endraw %}\n",
+            "docs/usage.md.jinja": "```yaml\nrun: echo {% raw %}${{ inputs.name }}{% endraw %}\n```\n",
+        },
+    )
+
+    result = validate_template(root)
+
+    assert result.ok
+    assert result.issues == ()
+
+
+def test_validate_template_tracks_direct_env_renders_only_when_rendered(
+    tmp_path: Path,
+) -> None:
+    root = _write_template(
+        tmp_path / "direct-render",
+        """
+questions = []
+
+def apply(context):
+    rendered = context.env.get_template("README.md.jinja")
+    _loaded_only = context.env.get_template("unused.txt.jinja")
+    out = context.destination / "README.md"
+    out.write_text(rendered.render(**context.answers), encoding="utf-8")
+    return [out]
+""".strip()
+        + "\n",
+        {
+            "README.md.jinja": "# Demo\n",
+            "unused.txt.jinja": "never rendered\n",
+        },
+    )
+
+    result = validate_template(root, strict_coverage=True)
+
+    assert result.covered_files == 1
+    assert result.template_files == 2
+    assert [(issue.code, issue.path) for issue in result.issues] == [
+        ("coverage", "unused.txt.jinja")
+    ]
+
+
+def test_validate_template_reports_deep_and_huge_config_as_config_syntax(
+    tmp_path: Path,
+) -> None:
+    root = _write_template(
+        tmp_path / "deep-config",
+        """
+from sprout import Question
+
+questions = [Question(key="name", prompt="Name", default="demo")]
+""".strip()
+        + "\n",
+        {
+            "deep.json.jinja": "[" * 20000 + "]" * 20000 + "\n",
+            "huge.json.jinja": '{"n": ' + "9" * 6000 + "}\n",
+            "deep.toml.jinja": "a = " + "[" * 20000 + "]" * 20000 + "\n",
+            "deep.yaml.jinja": "[" * 2000 + "]" * 2000 + "\n",
+            "bad.toml.jinja": "name = [unterminated\n",
+        },
+    )
+
+    result = validate_template(root)
+
+    assert result.scenarios_run >= 1
+    config_paths = {issue.path for issue in result.issues if issue.code == "config_syntax"}
+    assert {"huge.json", "deep.toml", "deep.yaml", "bad.toml"}.issubset(config_paths)
+    assert all(issue.code == "config_syntax" for issue in result.issues)

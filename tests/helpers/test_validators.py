@@ -102,3 +102,11 @@ def test_validate_repository_url_rejects_invalid_forms(value: str) -> None:
 
     assert valid is False
     assert message == "Repository URL must be an HTTP(S) or git@ SSH URL."
+
+
+def test_validate_github_repository_url_rejects_malformed_owners_and_allows_emu() -> None:
+    assert validate_github_repository_url("https://github.com/-owner/demo")[0] is False
+    assert validate_github_repository_url("https://github.com/bad owner/demo")[0] is False
+    assert validate_github_repository_url("git@github.com:-owner/demo.git")[0] is False
+    assert validate_github_repository_url("https://github.com/alice_corp/demo") == (True, None)
+    assert validate_github_repository_url("   ") == (True, None)

@@ -289,3 +289,35 @@ def test_load_manifest_rejects_invalid_apply(make_template: TemplateFactory) -> 
 
     with pytest.raises(SproutManifestError, match=r"apply in sprout\.py must be a callable"):
         load_manifest(template_root)
+
+
+def test_load_manifest_translates_syntax_and_import_errors(tmp_path: Path) -> None:
+    syntax_root = tmp_path / "syntax"
+    syntax_root.mkdir()
+    (syntax_root / "sprout.py").write_text("questions = [\n", encoding="utf-8")
+
+    with pytest.raises(SproutManifestError, match=r"sprout\.py"):
+        load_manifest(syntax_root)
+
+    runtime_root = tmp_path / "runtime"
+    runtime_root.mkdir()
+    (runtime_root / "sprout.py").write_text(
+        "from nonexistent_local_mod import VALUE\nquestions = []\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SproutManifestError, match=r"sprout\.py"):
+        load_manifest(runtime_root)
+
+
+def test_resolve_questions_translates_callable_errors(tmp_path: Path) -> None:
+    module = ModuleType("manifest_module")
+
+    def broken_questions(_env: Environment, _destination: Path) -> list[Question]:
+        raise RuntimeError("broken questions")
+
+    module.questions = broken_questions
+    source = ManifestReader(vars(module)).questions()
+
+    with pytest.raises(SproutManifestError, match="failed to resolve questions"):
+        resolve_questions(source, Environment(), tmp_path)

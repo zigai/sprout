@@ -1,12 +1,22 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
+import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
-from sprout.helpers import ProjectPostActions, run_git_post_actions
+from sprout.errors import SproutGenerationError
+from sprout.helpers import (
+    ProjectPostActionOptions,
+    ProjectPostActions,
+    create_initial_commit,
+    run_git_post_actions,
+)
 
 
 class FakeConsole:
@@ -331,7 +341,9 @@ def test_run_git_post_actions_initializes_git_without_github(
         check: bool = False,
         capture_output: bool = False,
         text: bool = False,
+        timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        del timeout
         assert cwd == (None if command[1:3] == ["var", "GIT_DEFAULT_BRANCH"] else tmp_path)
         assert check is False
         commands.append(command)
@@ -353,3 +365,113 @@ def test_run_git_post_actions_initializes_git_without_github(
     assert result.initial_commit_ready is True
     assert result.github_repository_created is False
     assert ["/usr/bin/git", "commit", "-m", "chore: initialize project"] in commands
+
+
+def test_create_initial_commit_returns_false_when_hook_rejects_with_prior_commit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    (tmp_path / ".git").mkdir()
+
+    def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if command[1:4] == ["diff", "--cached", "--quiet"]:
+            return subprocess.CompletedProcess(command, 1, "", "")
+        if "commit" in command:
+            return subprocess.CompletedProcess(command, 1, "", "pre-commit hook failed")
+        if command[1:3] == ["rev-parse", "--verify"]:
+            return subprocess.CompletedProcess(command, 0, "abc123\n", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr("sprout.helpers.post_actions.shutil.which", lambda name: "/usr/bin/git")
+    monkeypatch.setattr("sprout.helpers.post_actions.subprocess.run", fake_run)
+
+    assert create_initial_commit(tmp_path, console=FakeConsole()) is False
+
+
+def test_create_initial_commit_returns_false_when_git_add_fails_with_prior_commit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    (tmp_path / ".git").mkdir()
+
+    def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        if command[1:3] == ["add", "--all"]:
+            return subprocess.CompletedProcess(command, 128, "", "fatal: index locked")
+        if command[1:3] == ["rev-parse", "--verify"]:
+            return subprocess.CompletedProcess(command, 0, "abc123\n", "")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr("sprout.helpers.post_actions.shutil.which", lambda name: "/usr/bin/git")
+    monkeypatch.setattr("sprout.helpers.post_actions.subprocess.run", fake_run)
+
+    assert create_initial_commit(tmp_path, console=FakeConsole()) is False
+
+
+def test_ensure_git_repo_respects_configured_timeout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fakebin = tmp_path / "bin"
+    fakebin.mkdir()
+    git = fakebin / "git"
+    git.write_text("#!/bin/sh\nsleep 10\nexit 0\n", encoding="utf-8")
+    git.chmod(git.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{fakebin}:{os.environ['PATH']}")
+    dest = tmp_path / "proj"
+    dest.mkdir()
+    actions = ProjectPostActions(
+        dest,
+        options=ProjectPostActionOptions(initial_branch="main", timeout=0.2),
+    )
+
+    start = time.monotonic()
+    with pytest.raises(SproutGenerationError, match="timed out"):
+        actions.ensure_git_repo()
+    assert time.monotonic() - start < 2.0
+
+
+def test_run_command_timeout_kills_grandchild_processes(tmp_path: Path) -> None:
+    pidfile = tmp_path / "grandchild.pid"
+    tool = tmp_path / "fake-tool"
+    tool.write_text(f"#!/bin/sh\nsleep 30 &\necho $! > {pidfile}\nsleep 30\n", encoding="utf-8")
+    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    dest = tmp_path / "proj"
+    dest.mkdir()
+    actions = ProjectPostActions(dest, options=ProjectPostActionOptions(timeout=0.3))
+
+    with pytest.raises(SproutGenerationError, match="timed out"):
+        actions._run_command([str(tool), "push"])
+
+    pid = int(pidfile.read_text(encoding="utf-8").strip())
+    deadline = time.monotonic() + 1.0
+    alive = True
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            alive = False
+            break
+        time.sleep(0.01)
+
+    if alive:
+        os.kill(pid, signal.SIGKILL)
+
+    assert not alive
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '{"id":' + "9" * 6000 + "}",
+        "[" * 20000 + "]" * 20000,
+    ],
+    ids=["oversized-id", "deep-nesting"],
+)
+def test_record_github_repository_handles_oversized_or_deep_json_replies(
+    tmp_path: Path,
+    reply: str,
+) -> None:
+    actions = ProjectPostActions(tmp_path, console=FakeConsole())
+
+    with pytest.raises(SproutGenerationError, match="creation may have succeeded"):
+        actions._record_github_repository(reply, "owner/repo")

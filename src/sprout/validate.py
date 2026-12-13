@@ -4,14 +4,15 @@ import json
 import re
 import tempfile
 import tomllib
-from collections.abc import Mapping, Sequence
-from contextlib import nullcontext
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
 import yaml
-from jinja2 import Environment, StrictUndefined, TemplateError
+from jinja2 import Environment, StrictUndefined, Template, TemplateError
 
 from sprout.errors import SproutError
 from sprout.execution import resolve_template_directory, resolve_title
@@ -27,7 +28,11 @@ from sprout.renderer import list_template_files, render_templates, track_rendere
 from sprout.template_source import TemplateSource
 
 _UNRENDERED_COMMENT_PATTERN = re.compile(r"(?<!\$)\{#")
-_UNRENDERED_WORKFLOW_EXPR_PATTERN = re.compile(r"(?<!\$)\{\{")
+_UNRENDERED_EXPR_PATTERN = re.compile(r"(?<!\$)\{\{")
+_DIRECTLY_RENDERED_SOURCES: ContextVar[tuple[Path, set[str]] | None] = ContextVar(
+    "sprout_directly_rendered_sources",
+    default=None,
+)
 _BINARY_PREFIXES = (
     b"\x1f\x8b",
     b"PK\x03\x04",
@@ -255,9 +260,45 @@ def _validate_loaded_root(
     )
 
 
+class ValidationTemplate(Template):
+    """Record template source paths when direct Jinja renders succeed."""
+
+    def render(self, *args: object, **kwargs: object) -> str:
+        result = super().render(*args, **kwargs)
+        tracking = _DIRECTLY_RENDERED_SOURCES.get()
+        if tracking is not None:
+            template_dir, recorded = tracking
+            source_relative = _resolve_template_source_name(self, template_dir)
+            if source_relative is not None:
+                recorded.add(source_relative)
+
+        return result
+
+
+def _resolve_template_source_name(template: Template, template_dir: Path) -> str | None:
+    if template.filename is not None:
+        try:
+            return Path(template.filename).resolve().relative_to(template_dir).as_posix()
+        except (OSError, ValueError):
+            pass
+
+    return template.name
+
+
+@contextmanager
+def _track_direct_renders(template_dir: Path) -> Generator[set[str]]:
+    recorded: set[str] = set()
+    token = _DIRECTLY_RENDERED_SOURCES.set((template_dir.resolve(), recorded))
+    try:
+        yield recorded
+    finally:
+        _DIRECTLY_RENDERED_SOURCES.reset(token)
+
+
 def _build_validation_environment(template_dir: Path, manifest: Manifest) -> Environment:
     env = build_environment(template_dir, extensions=manifest.extensions or ())
     env.undefined = StrictUndefined
+    env.template_class = ValidationTemplate
 
     return env
 
@@ -338,7 +379,7 @@ def _load_and_check_questions(
         seen_keys.add(question.key)
 
     try:
-        question_cli_destinations(questions)
+        question_cli_destinations(questions, cli_boolean_style=manifest.cli_boolean_style)
     except SproutError as error:
         issues.append(TemplateValidationIssue(code="question", message=error.message))
 
@@ -827,7 +868,10 @@ def _run_scenarios(
             destination.mkdir(parents=True, exist_ok=True)
             env = _build_validation_environment(template_dir, manifest)
             try:
-                with track_rendered_sources() as rendered:
+                with (
+                    track_rendered_sources() as rendered,
+                    _track_direct_renders(template_dir) as directly_rendered,
+                ):
                     _render_scenario(
                         manifest=manifest,
                         env=env,
@@ -837,6 +881,7 @@ def _run_scenarios(
                         answers=scenario.answers,
                     )
                     covered_sources.update(rendered.values())
+                    covered_sources.update(directly_rendered)
             except Exception as error:  # noqa: BLE001 - report render errors cleanly.
                 issues.append(
                     TemplateValidationIssue(
@@ -940,12 +985,13 @@ def _validate_rendered_output(
         if from_jinja:
             _check_unrendered_markers(path, relative, text, scenario_name, issues)
         else:
-            _check_static_file_markers(relative, text, question_keys, scenario_name, issues)
+            _check_static_file_markers(path, relative, text, question_keys, scenario_name, issues)
 
         _check_config_syntax(path, relative, text, scenario_name, issues)
 
 
 def _check_static_file_markers(
+    path: Path,
     relative: str,
     text: str,
     question_keys: frozenset[str],
@@ -956,7 +1002,8 @@ def _check_static_file_markers(
         return
 
     keys_pattern = "|".join(re.escape(key) for key in sorted(question_keys, key=len, reverse=True))
-    match = re.search(rf"(\{{\{{|\{{%)[^}}]*\b({keys_pattern})\b", text)
+    starter = r"\{%" if _allows_double_braces(path) else r"(?<!\$)\{\{|\{%"
+    match = re.search(rf"({starter})[^}}]*\b({keys_pattern})\b", text)
     if match:
         issues.append(
             TemplateValidationIssue(
@@ -998,21 +1045,16 @@ def _check_unrendered_markers(
             )
         )
 
-    if _is_workflow_file(relative):
-        if _UNRENDERED_WORKFLOW_EXPR_PATTERN.search(text):
-            issues.append(
-                TemplateValidationIssue(
-                    code="unrendered_marker",
-                    message="Unrendered Jinja expression marker '{{' found in workflow.",
-                    path=relative,
-                    scenario=scenario_name,
-                )
-            )
-    elif not _allows_double_braces(path) and "{{" in text:
+    if not _allows_double_braces(path) and _UNRENDERED_EXPR_PATTERN.search(text):
+        message = (
+            "Unrendered Jinja expression marker '{{' found in workflow."
+            if _is_workflow_file(relative)
+            else "Unrendered Jinja expression marker '{{' found."
+        )
         issues.append(
             TemplateValidationIssue(
                 code="unrendered_marker",
-                message="Unrendered Jinja expression marker '{{' found.",
+                message=message,
                 path=relative,
                 scenario=scenario_name,
             )
@@ -1030,7 +1072,7 @@ def _check_config_syntax(
     if suffix == ".json":
         try:
             json.loads(text)
-        except json.JSONDecodeError as error:
+        except (json.JSONDecodeError, ValueError, RecursionError) as error:
             issues.append(
                 TemplateValidationIssue(
                     code="config_syntax",
@@ -1045,7 +1087,7 @@ def _check_config_syntax(
     if suffix == ".toml":
         try:
             tomllib.loads(text)
-        except tomllib.TOMLDecodeError as error:
+        except (tomllib.TOMLDecodeError, ValueError, RecursionError) as error:
             issues.append(
                 TemplateValidationIssue(
                     code="config_syntax",
@@ -1059,8 +1101,9 @@ def _check_config_syntax(
 
     if suffix in {".yml", ".yaml"}:
         try:
-            yaml.safe_load(text)
-        except yaml.YAMLError as error:
+            for _document in yaml.safe_load_all(text):
+                pass
+        except (yaml.YAMLError, ValueError, RecursionError) as error:
             issues.append(
                 TemplateValidationIssue(
                     code="config_syntax",

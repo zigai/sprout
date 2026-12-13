@@ -438,3 +438,22 @@ def test_question_prompt_converts_eof_into_prompt_error(
 
     with pytest.raises(SproutPromptError, match="description: interactive input unavailable"):
         QuestionPrompt(question, {}, _layout(question)).ask()
+
+
+def test_collect_answers_wraps_default_and_choices_hook_errors() -> None:
+    default_question = Question(
+        key="repository_url",
+        prompt="Repository URL",
+        default=lambda answers: answers["repo_name"],
+    )
+    choices_question = Question(
+        key="license",
+        prompt="License",
+        choices=lambda answers: [("mit", str(answers["missing"]))],
+    )
+
+    with pytest.raises(SproutPromptError, match="repository_url: failed to resolve default"):
+        collect_answers([default_question])
+
+    with pytest.raises(SproutPromptError, match="license: failed to resolve choices"):
+        collect_answers([choices_question])

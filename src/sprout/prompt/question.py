@@ -86,7 +86,13 @@ class Question:
         Args:
             answers (AnswerMap): Previously collected answers used by dynamic defaults.
         """
-        return self.default(answers) if callable(self.default) else self.default
+        if not callable(self.default):
+            return self.default
+
+        try:
+            return self.default(answers)
+        except Exception as e:
+            raise ValueError(f"failed to resolve default: {e}") from e
 
     def resolve_choices(self, answers: AnswerMap) -> Sequence[tuple[str, str]] | None:
         """
@@ -95,12 +101,21 @@ class Question:
         Args:
             answers (AnswerMap): Previously collected answers used by dynamic choices.
         """
-        choices = self.choices(answers) if callable(self.choices) else self.choices
+        if callable(self.choices):
+            try:
+                choices = self.choices(answers)
+            except Exception as e:
+                raise ValueError(f"failed to resolve choices: {e}") from e
+        else:
+            choices = self.choices
 
         if choices is None:
             return None
 
-        return list(choices)
+        try:
+            return list(choices)
+        except Exception as e:
+            raise ValueError(f"failed to resolve choices: {e}") from e
 
     def should_ask(self, answers: AnswerMap) -> bool:
         """

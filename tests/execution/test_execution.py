@@ -184,6 +184,21 @@ def test_execute_manifest_errors_when_template_dir_missing(tmp_path: Path) -> No
         )
 
 
+def test_execute_manifest_errors_when_template_dir_is_a_file(tmp_path: Path) -> None:
+    template_root = tmp_path / "template-source"
+    template_root.mkdir()
+    (template_root / "sprout.py").write_text("questions = []\n", encoding="utf-8")
+    destination = tmp_path / "dest"
+
+    with pytest.raises(SproutGenerationError, match="is not a directory"):
+        execute_manifest(
+            Manifest(questions=[], template_dir="sprout.py"),
+            template_dir=template_root,
+            destination=destination,
+            initial_answers={},
+        )
+
+
 def test_normalize_created_paths_and_template_dir_resolution(tmp_path: Path) -> None:
     destination = tmp_path / "project"
     destination.mkdir()

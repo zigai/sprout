@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 import subprocess
+import time
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -131,7 +134,7 @@ def test_template_source_remote_clone_failure(
     with pytest.raises(SproutTemplateSourceError) as raised:
         TemplateSource.from_source("owner/repo")
 
-    assert str(raised.value) == "failed to clone remote template."
+    assert str(raised.value) == "failed to clone remote template: repository not found."
     assert raised.value.__cause__ is cause
     assert cleanup_calls == [str(tmp_path / "sprout-template-")]
 
@@ -318,7 +321,62 @@ def test_template_source_cleans_up_when_sparse_checkout_fails(
 
     monkeypatch.setattr("sprout.template_source.subprocess.run", fail_sparse_checkout)
 
-    with pytest.raises(SproutTemplateSourceError, match="failed to clone remote template"):
+    with pytest.raises(
+        SproutTemplateSourceError,
+        match="failed to check out template subdirectory from remote repository",
+    ):
         TemplateSource.from_source("owner/repo/templates/demo")
 
     assert list(clone_tempdir.iterdir()) == []
+
+
+def test_template_source_clone_respects_timeout_and_cleans_up(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    clone_tempdir: Path,
+) -> None:
+    fakebin = tmp_path / "bin"
+    fakebin.mkdir()
+    git = fakebin / "git"
+    git.write_text("#!/bin/sh\nsleep 10\nexit 0\n", encoding="utf-8")
+    git.chmod(git.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{fakebin}:{os.environ['PATH']}")
+    monkeypatch.setattr("sprout.template_source._CLONE_TIMEOUT_SECONDS", 0.2)
+
+    start = time.monotonic()
+    with pytest.raises(SproutTemplateSourceError, match="timed out during git clone"):
+        TemplateSource.from_source("https://example.com/repo.git")
+
+    assert time.monotonic() - start < 2.0
+    assert list(clone_tempdir.iterdir()) == []
+
+
+def test_template_source_clone_failure_diagnoses_without_leaking_credentials(
+    monkeypatch: pytest.MonkeyPatch,
+    clone_tempdir: Path,
+) -> None:
+    secret = "ghp_super_secret_token"
+    cause = subprocess.CalledProcessError(
+        128,
+        ["git", "clone"],
+        stderr=(
+            f"fatal: Authentication failed for 'https://user:{secret}@github.com/owner/repo.git/'"
+        ),
+    )
+
+    def fail_clone(*_args: object, **_kwargs: object) -> object:
+        raise cause
+
+    monkeypatch.setattr("sprout.template_source._resolve_git_executable", lambda: "git")
+    monkeypatch.setattr("sprout.template_source.subprocess.run", fail_clone)
+
+    with pytest.raises(SproutTemplateSourceError, match="authentication failed") as raised:
+        TemplateSource.from_source("owner/repo")
+
+    assert secret not in str(raised.value)
+    assert list(clone_tempdir.iterdir()) == []
+
+
+def test_template_source_rejects_unknown_user_prefix_cleanly() -> None:
+    with pytest.raises(SproutTemplateSourceError, match="home directory"):
+        TemplateSource.from_source("~nosuchuser999/tpl")

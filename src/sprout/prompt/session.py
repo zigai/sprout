@@ -47,20 +47,10 @@ def collect_answers(
 
     for position, question in enumerate(questions):
         if _is_provided(question, provided):
-            raw_value = provided[question.key]
-            try:
-                answers[question.key] = AnswerProcessor(question, answers).process_cli(raw_value)
-            except ValueError as e:
-                raise SproutPromptError(f"{question.key}: {e}") from e
-
+            answers[question.key] = _process_cli_answer(question, answers, provided[question.key])
             continue
 
-        try:
-            should_ask = question.should_ask(answers)
-        except (TypeError, ValueError) as e:
-            raise SproutPromptError(f"{question.key}: {e}") from e
-
-        if not should_ask:
+        if not _should_ask_question(question, answers):
             continue
 
         open_frame()
@@ -69,7 +59,7 @@ def collect_answers(
             for later in questions[position:]
         )
         step = Step(index=asked + 1, total=asked + remaining)
-        answers[question.key] = QuestionPrompt(question, answers, layout, step=step).ask()
+        answers[question.key] = _ask_question_in_session(question, answers, layout, step=step)
         asked += 1
 
     if title:
@@ -79,6 +69,39 @@ def collect_answers(
         print_fragments(layout.finish(), layout)
 
     return answers
+
+
+def _process_cli_answer(
+    question: Question,
+    answers: Mapping[str, DefaultValue],
+    raw_value: DefaultValue,
+) -> DefaultValue:
+    try:
+        return AnswerProcessor(question, answers).process_cli(raw_value)
+    except ValueError as e:
+        raise SproutPromptError(f"{question.key}: {e}") from e
+
+
+def _should_ask_question(question: Question, answers: Mapping[str, DefaultValue]) -> bool:
+    try:
+        return question.should_ask(answers)
+    except (TypeError, ValueError) as e:
+        raise SproutPromptError(f"{question.key}: {e}") from e
+
+
+def _ask_question_in_session(
+    question: Question,
+    answers: dict[str, DefaultValue],
+    layout: Layout,
+    *,
+    step: Step,
+) -> DefaultValue:
+    try:
+        prompt = QuestionPrompt(question, answers, layout, step=step)
+    except (TypeError, ValueError) as e:
+        raise SproutPromptError(f"{question.key}: {e}") from e
+
+    return prompt.ask()
 
 
 def _prompt_kind(resolved: ResolvedPrompt, layout: Layout) -> PromptKind:

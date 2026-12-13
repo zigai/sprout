@@ -161,6 +161,10 @@ class ManifestExecution:
             raise SproutGenerationError(
                 f"Template directory not found. Expected {self.actual_template_dir} to exist."
             )
+        if not self.actual_template_dir.is_dir():
+            raise SproutGenerationError(
+                f"Template directory '{self.actual_template_dir}' is not a directory."
+            )
 
         return render_templates(
             self.env,

@@ -77,3 +77,24 @@ def test_question_yes_no_builder_supports_false_default() -> None:
 def test_parse_yes_no_rejects_invalid_values() -> None:
     with pytest.raises(ValueError, match="expected yes or no"):
         parse_yes_no("maybe", {})
+
+
+def test_resolve_default_and_choices_wrap_callable_errors() -> None:
+    def fail_default(_answers: dict[str, object]) -> str:
+        raise KeyError("missing")
+
+    def fail_choices(_answers: dict[str, object]) -> list[tuple[str, str]]:
+        raise RuntimeError("no choices")
+
+    question = Question(
+        key="repo",
+        prompt="Repo",
+        default=fail_default,
+        choices=fail_choices,
+    )
+
+    with pytest.raises(ValueError, match="failed to resolve default"):
+        question.resolve_default({})
+
+    with pytest.raises(ValueError, match="failed to resolve choices"):
+        question.resolve_choices({})

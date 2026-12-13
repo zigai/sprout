@@ -12,7 +12,7 @@ from types import ModuleType
 from jinja2 import Environment
 from jinja2.ext import Extension
 
-from sprout.errors import SproutManifestError
+from sprout.errors import SproutError, SproutManifestError
 from sprout.imports import TemplateImports
 from sprout.manifest import (
     ApplyCallable,
@@ -51,7 +51,14 @@ class ManifestReader:
 
             def resolve(env: Environment, destination: Path) -> Sequence[Question]:
                 with self.imports.activate() if self.imports is not None else nullcontext():
-                    return validate_questions_sequence(questions_obj(env, destination))
+                    try:
+                        resolved = questions_obj(env, destination)
+                    except SproutError:
+                        raise
+                    except Exception as e:
+                        raise SproutManifestError(f"failed to resolve questions: {e}") from e
+
+                    return validate_questions_sequence(resolved)
 
             return resolve
 
@@ -246,7 +253,12 @@ def load_manifest_module(
     with scope.activate():
         module = importlib.util.module_from_spec(spec)
         sys.modules[module_name] = module
-        spec.loader.exec_module(module)
+        try:
+            spec.loader.exec_module(module)
+        except SproutManifestError:
+            raise
+        except Exception as e:
+            raise SproutManifestError(f"failed to load manifest {manifest_path}: {e}") from e
 
     return module
 

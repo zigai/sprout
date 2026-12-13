@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -174,3 +176,57 @@ def test_template_subdirectory_source_is_stored_and_named_by_last_segment(
 
 def test_template_name_derivation_supports_windows_paths() -> None:
     assert derive_template_name(r"C:\templates\local-template") == "local-template"
+
+
+def test_registry_normalizes_unicode_template_names(tmp_path: Path) -> None:
+    nfc = unicodedata.normalize("NFC", "café")
+    nfd = unicodedata.normalize("NFD", "café")
+    registry = TemplateRegistry(tmp_path / "templates.json")
+
+    registry.save(TrustedTemplate(name=nfc, source="/tmp/nfc"))
+    found = registry.find(nfd)
+    assert found is not None
+    assert found.name == nfc
+
+    with pytest.raises(SproutRegistryError, match="changed before saving"):
+        registry.save(TrustedTemplate(name=nfd, source="/tmp/nfd"))
+
+    registry.save(TrustedTemplate(name=nfd, source="/tmp/nfd"), replacing=found)
+    assert registry.entries() == (TrustedTemplate(name=nfc, source="/tmp/nfd"),)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "[" * 20000 + "]" * 20000,
+        '{"version":1,"templates":[],"big":' + "9" * 6000 + "}",
+        '{"version":1,"templates":[{"name":"\\ud800x","source":"s"}]}',
+    ],
+    ids=["deep-json", "huge-integer", "surrogate-name"],
+)
+def test_registry_rejects_deep_huge_or_surrogate_json(tmp_path: Path, payload: str) -> None:
+    path = tmp_path / "templates.json"
+    path.write_text(payload, encoding="utf-8")
+
+    with pytest.raises(SproutRegistryError):
+        TemplateRegistry(path).entries()
+
+
+def test_trusted_template_and_normalize_reject_surrogates() -> None:
+    with pytest.raises(ValueError, match="surrogate"):
+        TrustedTemplate(name="\ud800x", source="owner/repo")
+
+    with pytest.raises(SproutRegistryError, match="home directory"):
+        normalize_template_source("~nosuchuser999/tpl")
+
+
+def test_registry_rejects_fifo_without_hanging(tmp_path: Path) -> None:
+    path = tmp_path / "templates.json"
+    os.mkfifo(path)
+    registry = TemplateRegistry(path)
+
+    with pytest.raises(SproutRegistryError, match="not a regular file"):
+        registry.entries()
+
+    with pytest.raises(SproutRegistryError, match="not a regular file"):
+        registry.save(TrustedTemplate(name="demo", source="owner/repo"))

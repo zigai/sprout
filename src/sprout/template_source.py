@@ -8,6 +8,9 @@ from types import TracebackType
 from typing import Self
 
 from sprout.errors import SproutTemplateSourceError
+from sprout.process import run_subprocess
+
+_CLONE_TIMEOUT_SECONDS = 30.0
 
 
 class TemplateSource:
@@ -23,7 +26,13 @@ class TemplateSource:
 
     @classmethod
     def from_source(cls, template_src: str) -> TemplateSource:
-        candidate = Path(template_src).expanduser()
+        try:
+            candidate = Path(template_src).expanduser()
+        except RuntimeError as e:
+            raise SproutTemplateSourceError(
+                f"cannot determine home directory for template source '{template_src}'."
+            ) from e
+
         if candidate.exists():
             if not candidate.is_dir():
                 raise SproutTemplateSourceError(
@@ -101,35 +110,110 @@ def _clone(
     if subdirectory is not None:
         clone_args += ["--filter=blob:none", "--sparse"]
 
-    commands = [[git_executable, *clone_args, "--", url, str(target_dir)]]
+    steps: list[tuple[str, list[str]]] = [
+        ("clone", [git_executable, *clone_args, "--", url, str(target_dir)])
+    ]
     if subdirectory is not None:
-        commands.append(
-            [
-                git_executable,
-                "-C",
-                str(target_dir),
-                "sparse-checkout",
-                "set",
-                "--skip-checks",
-                "--",
-                subdirectory.as_posix(),
-            ]
+        steps.append(
+            (
+                "sparse checkout",
+                [
+                    git_executable,
+                    "-C",
+                    str(target_dir),
+                    "sparse-checkout",
+                    "set",
+                    "--skip-checks",
+                    "--",
+                    subdirectory.as_posix(),
+                ],
+            )
         )
 
-    for command in commands:
+    for step_label, command in steps:
         try:
-            subprocess.run(
+            run_subprocess(
                 command,
                 check=True,
-                capture_output=True,
-                text=True,
+                timeout=_CLONE_TIMEOUT_SECONDS,
+                subprocess_run=subprocess.run,
             )
+        except subprocess.TimeoutExpired as e:
+            raise SproutTemplateSourceError(
+                f"timed out during git {step_label} after {_CLONE_TIMEOUT_SECONDS:g}s."
+            ) from e
         except subprocess.CalledProcessError as e:
-            raise SproutTemplateSourceError("failed to clone remote template.") from e
+            stderr = e.stderr if isinstance(e.stderr, str) else ""
+            raise SproutTemplateSourceError(_diagnose_git_failure(step_label, stderr)) from e
         except OSError as e:
             raise SproutTemplateSourceError(
-                "failed to launch git clone for remote template."
+                f"failed to launch git {step_label} for remote template."
             ) from e
+
+
+def _diagnose_git_failure(step_label: str, stderr: str) -> str:
+    base = (
+        "failed to clone remote template"
+        if step_label == "clone"
+        else "failed to check out template subdirectory from remote repository"
+    )
+    reason = _classify_git_error(stderr)
+    if reason is None:
+        return f"{base}."
+
+    return f"{base}: {reason}."
+
+
+def _classify_git_error(stderr: str) -> str | None:
+    lowered = stderr.lower()
+    if not lowered.strip():
+        return None
+    if any(
+        token in lowered
+        for token in (
+            "authentication failed",
+            "could not read username",
+            "terminal prompts disabled",
+            "permission denied",
+            "access denied",
+            "returned error: 401",
+            "returned error: 403",
+        )
+    ):
+        return "authentication failed"
+    if any(
+        token in lowered
+        for token in (
+            "not found",
+            "does not exist",
+            "does not appear to be a git repository",
+            "returned error: 404",
+        )
+    ):
+        return "repository not found"
+    if any(
+        token in lowered
+        for token in (
+            "could not resolve host",
+            "connection refused",
+            "connection timed out",
+            "network is unreachable",
+            "failed to connect",
+            "unable to access",
+        )
+    ):
+        return "could not reach remote host"
+    if any(
+        token in lowered
+        for token in (
+            "remote branch",
+            "did not match any file",
+            "pathspec",
+        )
+    ):
+        return "requested branch or path was not found"
+
+    return None
 
 
 def _resolve_subdirectory(clone_dir: Path, subdirectory: PurePosixPath | None) -> Path:

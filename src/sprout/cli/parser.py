@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import logging
-import re
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -11,13 +10,18 @@ from pathlib import Path
 from interfacy.backends.argparse import ArgumentParser
 
 from sprout.cli.help import SproutHelpRenderer, build_help_layout
-from sprout.errors import SproutManifestError
+from sprout.errors import SproutGenerationError, SproutManifestError
 from sprout.execution import resolve_template_directory
 from sprout.extensions.environment import build_environment
 from sprout.manifest import Manifest
 from sprout.manifest_loader import load_manifest, resolve_questions
-from sprout.prompt.question import YES_NO_CHOICES, Question, parse_yes_no
-from sprout.questions import question_cli_destinations, sanitize_question_key
+from sprout.prompt.question import Question
+from sprout.questions import (
+    is_yes_no_question,
+    question_cli_destinations,
+    question_flag_name,
+    sanitize_question_key,
+)
 from sprout.registry import TemplateRegistry, TrustedTemplate
 from sprout.template_source import TemplateSource
 
@@ -155,7 +159,12 @@ def _extract_template_destination(
     if destination is None:
         return template, None
 
-    return template, Path(destination).expanduser().resolve()
+    try:
+        return template, Path(destination).expanduser().resolve()
+    except RuntimeError as e:
+        raise SproutGenerationError(
+            f"cannot determine home directory for destination '{destination}'."
+        ) from e
 
 
 def _load_questions_for_cli(template_src: str, destination: Path) -> PreparedTemplate:
@@ -239,17 +248,11 @@ def _format_question_help(question: Question) -> str:
 
 
 def _flag_from_question_key(key: str) -> str:
-    cleaned = key.strip().replace("_", "-")
-    cleaned = re.sub(r"[^0-9a-zA-Z-]", "-", cleaned)
-    cleaned = cleaned.strip("-")
-
-    return cleaned.lower() or "question"
+    return question_flag_name(key)
 
 
 def _is_yes_no_question(question: Question) -> bool:
-    choices = question.resolve_choices({}) if not callable(question.choices) else None
-
-    return question.parser is parse_yes_no and list(choices or ()) == list(YES_NO_CHOICES)
+    return is_yes_no_question(question)
 
 
 class BooleanPairAction(argparse.Action):
@@ -496,7 +499,10 @@ _NEW_USAGE = "sprout new [options] TEMPLATE DESTINATION"
 
 
 def _question_option_groups(prepared: PreparedTemplate) -> dict[str, tuple[str, ...]]:
-    destinations = question_cli_destinations(prepared.questions)
+    destinations = question_cli_destinations(
+        prepared.questions,
+        cli_boolean_style=prepared.manifest.cli_boolean_style,
+    )
     grouped: dict[str, list[str]] = {category: [] for category in _QUESTION_CATEGORIES}
     for question in prepared.questions:
         dest = destinations.get(question.key)
@@ -618,12 +624,13 @@ def _add_question_flags_to_parser(
     new_parser: ArgumentParser,
     prepared: PreparedTemplate,
 ) -> None:
-    destinations = question_cli_destinations(prepared.questions)
+    destinations = question_cli_destinations(
+        prepared.questions,
+        cli_boolean_style=prepared.manifest.cli_boolean_style,
+    )
 
     for question in prepared.questions:
-        dest = destinations.get(question.key)
-        if dest is None:
-            continue
+        dest = destinations[question.key]
 
         flag = f"--{_flag_from_question_key(question.key)}"
         help_text = _format_question_help(question)

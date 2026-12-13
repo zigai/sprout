@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 import sys
 import tempfile
+import unicodedata
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -33,6 +36,18 @@ class TrustedTemplate:
         if not self.source or self.source != self.source.strip():
             raise ValueError("template source must be a non-empty trimmed string")
 
+        for field_name, value in (("name", self.name), ("source", self.source)):
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError as e:
+                raise ValueError(
+                    f"template {field_name} must be valid UTF-8 without surrogate characters"
+                ) from e
+
+        normalized_name = unicodedata.normalize("NFC", self.name)
+        if normalized_name != self.name:
+            object.__setattr__(self, "name", normalized_name)
+
 
 class TemplateRegistry:
     """Persist and resolve user-trusted template aliases."""
@@ -44,7 +59,9 @@ class TemplateRegistry:
         return tuple(sorted(self._load(), key=lambda entry: entry.name.casefold()))
 
     def find(self, name: str) -> TrustedTemplate | None:
-        return next((entry for entry in self._load() if entry.name == name), None)
+        target = unicodedata.normalize("NFC", name)
+
+        return next((entry for entry in self._load() if entry.name == target), None)
 
     def save(self, entry: TrustedTemplate, *, replacing: TrustedTemplate | None = None) -> None:
         try:
@@ -62,13 +79,47 @@ class TemplateRegistry:
             raise SproutRegistryError(f"failed to write template registry {self.path}.") from e
 
     def _load(self) -> list[TrustedTemplate]:
-        if not self.path.exists():
+        try:
+            file_stat = self.path.stat()
+        except FileNotFoundError:
             return []
+        except OSError as e:
+            raise SproutRegistryError(f"failed to read template registry {self.path}: {e}") from e
+
+        if not stat.S_ISREG(file_stat.st_mode):
+            raise SproutRegistryError(
+                f"failed to read template registry {self.path}: path is not a regular file."
+            )
+
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        try:
+            fd = os.open(self.path, flags)
+        except FileNotFoundError:
+            return []
+        except OSError as e:
+            raise SproutRegistryError(f"failed to read template registry {self.path}: {e}") from e
 
         try:
-            raw_config: JsonValue = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+            fd_stat = os.fstat(fd)
+            if not stat.S_ISREG(fd_stat.st_mode):
+                raise SproutRegistryError(
+                    f"failed to read template registry {self.path}: path is not a regular file."
+                )
+
+            with os.fdopen(fd, "r", encoding="utf-8") as file:
+                fd = -1
+                raw_config: JsonValue = json.loads(file.read())
+        except (
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+            ValueError,
+            RecursionError,
+        ) as e:
             raise SproutRegistryError(f"failed to read template registry {self.path}: {e}") from e
+        finally:
+            if fd != -1:
+                os.close(fd)
 
         return _parse_config(raw_config, self.path)
 
@@ -135,10 +186,21 @@ def default_registry_path() -> Path:
     return user_config_path("sprout", appauthor=False) / "templates.json"
 
 
+def _ensure_valid_utf8(value: str, label: str) -> None:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as e:
+        raise SproutRegistryError(
+            f"{label} must be valid UTF-8 without surrogate characters."
+        ) from e
+
+
 def normalize_template_name(name: str) -> str:
-    normalized = name.strip()
+    normalized = unicodedata.normalize("NFC", name.strip())
     if not normalized:
         raise SproutRegistryError("template name must not be empty.")
+
+    _ensure_valid_utf8(normalized, "template name")
 
     return normalized
 
@@ -148,7 +210,15 @@ def normalize_template_source(source: str) -> str:
     if not normalized:
         raise SproutRegistryError("template source must not be empty.")
 
-    candidate = Path(normalized).expanduser()
+    _ensure_valid_utf8(normalized, "template source")
+
+    try:
+        candidate = Path(normalized).expanduser()
+    except RuntimeError as e:
+        raise SproutRegistryError(
+            f"cannot determine home directory for template source '{source}'."
+        ) from e
+
     is_explicit_local = candidate.is_absolute() or normalized.startswith(("./", "../", "~/"))
     if candidate.exists() or is_explicit_local:
         return str(candidate.resolve())
