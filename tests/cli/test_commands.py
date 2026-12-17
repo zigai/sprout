@@ -162,12 +162,12 @@ def test_create_template_scaffold_rolls_back_manifest_if_second_write_fails(
     assert not (root / "template").exists()
 
 
-def test_init_and_add_reject_unknown_user_paths_cleanly() -> None:
+def test_init_and_add_reject_unknown_user_paths_cleanly(unknown_home_user: str) -> None:
     with pytest.raises(SystemExit, match="home directory"):
-        main(["init", "~nosuchuser999/scaffold"])
+        main(["init", f"~{unknown_home_user}/scaffold"])
 
     with pytest.raises(SystemExit, match="home directory"):
-        main(["add", "~nosuchuser999/tpl", "--name", "demo"])
+        main(["add", f"~{unknown_home_user}/tpl", "--name", "demo"])
 
 
 def test_initialized_scaffold_generates_a_project(tmp_path: Path) -> None:

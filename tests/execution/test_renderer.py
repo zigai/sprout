@@ -196,9 +196,9 @@ def test_render_templates_translates_jinja_and_utf8_errors(tmp_path: Path) -> No
 
     bad_path_tpl = tmp_path / "bad_path"
     bad_path_tpl.mkdir()
-    (bad_path_tpl / "{{ name | missing_filter }}.txt.jinja").write_text("ok\n", encoding="utf-8")
+    (bad_path_tpl / "{{ missing_function() }}.txt.jinja").write_text("ok\n", encoding="utf-8")
 
-    with pytest.raises(SproutGenerationError, match="missing_filter"):
+    with pytest.raises(SproutGenerationError, match="missing_function"):
         render_templates(
             None,
             bad_path_tpl,

@@ -330,14 +330,15 @@ def test_main_rejects_reserved_or_colliding_question_flags(
 
 def test_main_rejects_unknown_user_destination_cleanly(
     make_template: TemplateFactory,
+    unknown_home_user: str,
 ) -> None:
     template_root = make_template("questions = []")
 
     with pytest.raises(SproutGenerationError, match="home directory"):
-        _extract_template_destination([str(template_root), "~nosuchuser1234/out"])
+        _extract_template_destination([str(template_root), f"~{unknown_home_user}/out"])
 
     with pytest.raises(SystemExit, match="home directory"):
-        main(["new", str(template_root), "~nosuchuser1234/out"])
+        main(["new", str(template_root), f"~{unknown_home_user}/out"])
 
 
 def test_build_cli_parser_enforces_static_choices() -> None:

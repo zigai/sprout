@@ -1,9 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
-import signal
-import stat
 import subprocess
 import time
 from pathlib import Path
@@ -17,6 +14,7 @@ from sprout.helpers import (
     create_initial_commit,
     run_git_post_actions,
 )
+from tests.support.fake_executables import prepend_to_path, write_python_executable
 
 
 class FakeConsole:
@@ -412,11 +410,8 @@ def test_ensure_git_repo_respects_configured_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fakebin = tmp_path / "bin"
-    fakebin.mkdir()
-    git = fakebin / "git"
-    git.write_text("#!/bin/sh\nsleep 10\nexit 0\n", encoding="utf-8")
-    git.chmod(git.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", f"{fakebin}:{os.environ['PATH']}")
+    write_python_executable(fakebin, "git", "import time\ntime.sleep(10)\n")
+    prepend_to_path(monkeypatch, fakebin)
     dest = tmp_path / "proj"
     dest.mkdir()
     actions = ProjectPostActions(
@@ -431,32 +426,45 @@ def test_ensure_git_repo_respects_configured_timeout(
 
 
 def test_run_command_timeout_kills_grandchild_processes(tmp_path: Path) -> None:
-    pidfile = tmp_path / "grandchild.pid"
-    tool = tmp_path / "fake-tool"
-    tool.write_text(f"#!/bin/sh\nsleep 30 &\necho $! > {pidfile}\nsleep 30\n", encoding="utf-8")
-    tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    heartbeat = tmp_path / "grandchild.heartbeat"
+    grandchild_source = (
+        "import time\n"
+        f"with open({str(heartbeat)!r}, 'a', encoding='utf-8') as file:\n"
+        "    for _ in range(500):\n"
+        "        file.write('.')\n"
+        "        file.flush()\n"
+        "        time.sleep(0.02)\n"
+    )
+    tool = write_python_executable(
+        tmp_path / "bin",
+        "fake-tool",
+        f"""
+        import subprocess
+        import sys
+        import time
+
+        subprocess.Popen(
+            [sys.executable, "-c", {grandchild_source!r}],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        time.sleep(30)
+        """,
+    )
     dest = tmp_path / "proj"
     dest.mkdir()
-    actions = ProjectPostActions(dest, options=ProjectPostActionOptions(timeout=0.3))
+    actions = ProjectPostActions(dest, options=ProjectPostActionOptions(timeout=2.0))
 
     with pytest.raises(SproutGenerationError, match="timed out"):
         actions._run_command([str(tool), "push"])
 
-    pid = int(pidfile.read_text(encoding="utf-8").strip())
-    deadline = time.monotonic() + 1.0
-    alive = True
-    while time.monotonic() < deadline:
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            alive = False
-            break
-        time.sleep(0.01)
+    assert heartbeat.exists()
+    time.sleep(0.2)
+    beats_after_timeout = heartbeat.stat().st_size
+    time.sleep(0.3)
 
-    if alive:
-        os.kill(pid, signal.SIGKILL)
-
-    assert not alive
+    assert heartbeat.stat().st_size == beats_after_timeout
 
 
 @pytest.mark.parametrize(

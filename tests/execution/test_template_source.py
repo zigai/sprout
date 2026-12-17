@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import os
 import shutil
-import stat
 import subprocess
 import time
 from pathlib import Path, PurePosixPath
@@ -11,6 +9,7 @@ import pytest
 
 from sprout.errors import SproutTemplateSourceError
 from sprout.template_source import TemplateSource, _parse_remote_source, _resolve_git_executable
+from tests.support.fake_executables import prepend_to_path, write_python_executable
 
 
 @pytest.fixture
@@ -336,11 +335,8 @@ def test_template_source_clone_respects_timeout_and_cleans_up(
     clone_tempdir: Path,
 ) -> None:
     fakebin = tmp_path / "bin"
-    fakebin.mkdir()
-    git = fakebin / "git"
-    git.write_text("#!/bin/sh\nsleep 10\nexit 0\n", encoding="utf-8")
-    git.chmod(git.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", f"{fakebin}:{os.environ['PATH']}")
+    write_python_executable(fakebin, "git", "import time\ntime.sleep(10)\n")
+    prepend_to_path(monkeypatch, fakebin)
     monkeypatch.setattr("sprout.template_source._CLONE_TIMEOUT_SECONDS", 0.2)
 
     start = time.monotonic()
@@ -377,6 +373,6 @@ def test_template_source_clone_failure_diagnoses_without_leaking_credentials(
     assert list(clone_tempdir.iterdir()) == []
 
 
-def test_template_source_rejects_unknown_user_prefix_cleanly() -> None:
+def test_template_source_rejects_unknown_user_prefix_cleanly(unknown_home_user: str) -> None:
     with pytest.raises(SproutTemplateSourceError, match="home directory"):
-        TemplateSource.from_source("~nosuchuser999/tpl")
+        TemplateSource.from_source(f"~{unknown_home_user}/tpl")

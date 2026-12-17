@@ -17,6 +17,14 @@ def _terminate_process_group(process: subprocess.Popen[str]) -> None:
         except ProcessLookupError:
             return
     else:
+        # Grandchildren inherit the output pipes, so communicate() blocks until the whole tree dies.
+        taskkill = Path(os.environ["SYSTEMROOT"]) / "System32" / "taskkill.exe"
+        subprocess.call(
+            [str(taskkill), "/F", "/T", "/PID", str(process.pid)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         process.kill()
 
 

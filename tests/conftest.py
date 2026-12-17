@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import textwrap
 from collections.abc import Mapping
 from pathlib import Path
@@ -17,6 +18,22 @@ def isolate_registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         return config_dir
 
     monkeypatch.setattr("sprout.registry.user_config_path", fake_user_config_path)
+
+
+@pytest.fixture
+def unknown_home_user(monkeypatch: pytest.MonkeyPatch) -> str:
+    # Windows guesses a sibling profile directory for any ~user, so simulate a failed lookup.
+    user = "nosuchuser999"
+    original_expanduser = os.path.expanduser
+
+    def expanduser(path: str) -> str:
+        if path.startswith(f"~{user}"):
+            return path
+
+        return original_expanduser(path)
+
+    monkeypatch.setattr(os.path, "expanduser", expanduser)
+    return user
 
 
 @pytest.fixture

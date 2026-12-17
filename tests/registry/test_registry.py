@@ -212,14 +212,15 @@ def test_registry_rejects_deep_huge_or_surrogate_json(tmp_path: Path, payload: s
         TemplateRegistry(path).entries()
 
 
-def test_trusted_template_and_normalize_reject_surrogates() -> None:
+def test_trusted_template_and_normalize_reject_surrogates(unknown_home_user: str) -> None:
     with pytest.raises(ValueError, match="surrogate"):
         TrustedTemplate(name="\ud800x", source="owner/repo")
 
     with pytest.raises(SproutRegistryError, match="home directory"):
-        normalize_template_source("~nosuchuser999/tpl")
+        normalize_template_source(f"~{unknown_home_user}/tpl")
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs do not exist on this platform")
 def test_registry_rejects_fifo_without_hanging(tmp_path: Path) -> None:
     path = tmp_path / "templates.json"
     os.mkfifo(path)
