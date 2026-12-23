@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -258,7 +259,7 @@ def test_execute_manifest_reports_render_and_git_steps(
     assert "Initialized Git repository" in output
     assert "main" in output
     assert "Created initial commit" in output
-    assert "Created project in ~/demo" in output
+    assert f"Created project in ~{os.sep}demo" in output
 
 
 def test_generation_progress_marks_failed_step_and_reraises(
