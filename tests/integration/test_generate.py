@@ -169,8 +169,10 @@ def test_main_generates_project_from_local_template(
     assert exit_code == 0
     assert (destination / "README.md").read_text(encoding="utf-8") == "name=demo\n"
     output = capsys.readouterr().out
-    assert f"Generated files in ~{os.sep}generated" in output
-    assert "  • README.md" in output
+    assert "Rendered files" in output
+    assert "1 file" in output
+    assert f"Created project in ~{os.sep}generated" in output
+    assert "  • README.md" not in output
 
 
 def test_main_honors_should_skip_file(make_template: TemplateFactory, tmp_path: Path) -> None:

@@ -212,3 +212,73 @@ def test_normalize_created_paths_and_template_dir_resolution(tmp_path: Path) -> 
     root.mkdir()
     assert resolve_template_directory(root, None) == (root / "template").resolve()
     assert resolve_template_directory(root, "tpl") == (root / "tpl").resolve()
+
+
+def test_execute_manifest_reports_render_and_git_steps(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "init.defaultBranch")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "main")
+    template_root = tmp_path / "template-source"
+    (template_root / "template").mkdir(parents=True)
+    (template_root / "template" / "README.md.jinja").write_text("# demo\n", encoding="utf-8")
+    (template_root / "template" / "main.py.jinja").write_text("print('hi')\n", encoding="utf-8")
+    destination = tmp_path / "demo"
+
+    from sprout.execution import render_project
+
+    manifest = Manifest(
+        questions=[],
+        apply=lambda context: render_project(
+            context,
+            answers={
+                "git_init": True,
+                "author_name": "Dev",
+                "author_email": "dev@example.com",
+            },
+        ),
+    )
+
+    _, created = execute_manifest(
+        manifest,
+        template_dir=template_root,
+        destination=destination,
+        initial_answers={},
+    )
+
+    assert created is not None
+    assert len(created) == 2
+    output = capsys.readouterr().out
+    assert output.count("Rendered files") == 1
+    assert "2 files" in output
+    assert "Initialized Git repository" in output
+    assert "main" in output
+    assert "Created initial commit" in output
+    assert "Created project in ~/demo" in output
+
+
+def test_generation_progress_marks_failed_step_and_reraises(
+    tmp_path: Path,
+) -> None:
+    from io import StringIO
+
+    from rich.console import Console
+
+    from sprout.progress import GenerationProgress
+    from sprout.prompt.style import RailStyle
+
+    buffer = StringIO()
+    recording_console = Console(file=buffer, force_terminal=False, no_color=True)
+    progress = GenerationProgress(style=RailStyle(), console=recording_console)
+
+    with pytest.raises(RuntimeError, match="boom"), progress.step("Creating GitHub repository"):
+        raise RuntimeError("boom")
+
+    progress.finish(tmp_path / "app")
+    output = buffer.getvalue()
+    assert "▲  Creating GitHub repository" in output
+    assert "Created project in" in output

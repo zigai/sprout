@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from jinja2 import Environment
 from jinja2.ext import Extension
@@ -11,6 +11,9 @@ from jinja2.ext import Extension
 from sprout.imports import TemplateImports
 from sprout.prompt.question import AnswerMap, DefaultValue, Question
 from sprout.prompt.style import Style
+
+if TYPE_CHECKING:
+    from sprout.progress import ProgressReporter
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,7 @@ class ManifestContext:
     destination: Path
     answers: dict[str, DefaultValue]
     style: Style
+    progress: ProgressReporter | None = None
 
 
 type CreatedPaths = Sequence[Path | str] | None

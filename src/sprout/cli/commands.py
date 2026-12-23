@@ -79,7 +79,7 @@ def init_template(directory: str | Path = ".") -> int:
         ) from e
 
     created = create_template_scaffold(root)
-    summarize(normalize_created_paths(created, root), root)
+    summarize(normalize_created_paths(created, root), root, noun="template")
 
     return 0
 

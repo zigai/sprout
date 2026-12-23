@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from pathlib import Path
 
+from rich.cells import cell_len
 from rich.text import Text
 
 from sprout.display import shorten_home
@@ -23,6 +24,7 @@ from sprout.manifest_loader import (
     normalize_apply_result,
     resolve_questions,
 )
+from sprout.progress import GenerationProgress, format_file_count
 from sprout.prompt.question import DefaultValue
 from sprout.prompt.session import collect_answers, confirm_overwrite
 from sprout.prompt.style import CompactStyle, Style
@@ -66,25 +68,28 @@ def ensure_destination(path: Path, *, force: bool, style: Style | None = None) -
         raise SproutGenerationError(f"failed to prepare destination '{path}'.") from e
 
 
-def summarize(created: Sequence[Path], destination: Path | None = None) -> None:
+def summarize(
+    created: Sequence[Path],
+    destination: Path | None = None,
+    *,
+    style: Style | None = None,
+    noun: str = "project",
+) -> None:
     """
-    Print a summary of generated relative file paths.
+    Print a concise generation summary and destination path.
 
     Args:
         created (Sequence[Path]): Created paths relative to the destination directory.
         destination (Path | None): Directory where files were generated.
+        style (Style | None): Optional style used to format summary lines.
+        noun (str): Noun used in the closing destination line (for example `"project"`).
     """
     if not created:
         return
 
-    heading = "\nGenerated files"
-    if destination is not None:
-        heading = f"{heading} in {shorten_home(destination)}"
-
-    console.print(Text(heading, style="white"), soft_wrap=True)
-
-    for path in created:
-        console.print(Text(f"  • {path}", style="white"))
+    progress = GenerationProgress(style=style, console=console)
+    progress.done("Rendered files", detail=format_file_count(len(created)))
+    progress.finish(destination, noun=noun)
 
 
 def resolve_template_directory(root: Path, declared: str | Path | None) -> Path:
@@ -123,10 +128,18 @@ class ManifestExecution:
             extensions=manifest.extensions or (),
         )
         self.answers: dict[str, DefaultValue] = {}
+        self.progress = GenerationProgress(style=self.style, console=console)
 
     def execute(self) -> tuple[dict[str, DefaultValue], Sequence[Path] | None]:
         title = resolve_title(self.manifest.title, context=self._context())
         questions = resolve_questions(self.manifest.questions, self.env, self.destination)
+        if questions:
+            label_width = max(cell_len(question.prompt) for question in questions)
+            self.progress = GenerationProgress(
+                style=self.style,
+                label_width=label_width,
+                console=console,
+            )
         self.answers = collect_answers(
             questions,
             style=self.style,
@@ -152,6 +165,7 @@ class ManifestExecution:
             destination=self.destination,
             answers=self.answers,
             style=self.style,
+            progress=self.progress,
         )
 
     def _create_files(self) -> CreatedPaths:
@@ -166,14 +180,20 @@ class ManifestExecution:
                 f"Template directory '{self.actual_template_dir}' is not a directory."
             )
 
-        return render_templates(
-            self.env,
-            self.actual_template_dir,
-            self.destination,
-            self.answers,
-            skip=self.manifest.skip,
-            render_paths=True,
-        )
+        with self.progress.step("Rendering files", done_label="Rendered files") as step:
+            created = render_templates(
+                self.env,
+                self.actual_template_dir,
+                self.destination,
+                self.answers,
+                skip=self.manifest.skip,
+                render_paths=True,
+            )
+            if created:
+                step.succeed("Rendered files", detail=format_file_count(len(created)))
+            else:
+                step.skip()
+            return created
 
     def _summarize_created(self, created_paths: Sequence[Path]) -> None:
         if not created_paths:
@@ -184,7 +204,9 @@ class ManifestExecution:
             self.summary(created_paths)
             return
 
-        summarize(created_paths, self.destination)
+        if self.progress.steps_recorded == 0:
+            self.progress.done("Rendered files", detail=format_file_count(len(created_paths)))
+        self.progress.finish(self.destination)
 
 
 def execute_manifest(
@@ -262,6 +284,33 @@ def resolve_title(
     return title(context)
 
 
+def _render_project_files(
+    context: ManifestContext,
+    template_answers: dict[str, DefaultValue],
+    *,
+    skip: SkipPredicate | None,
+    prepare: Callable[[], None],
+    after_render: Callable[[list[Path]], Sequence[Path] | None] | None,
+) -> list[Path]:
+    created = render_templates(
+        context.env,
+        context.template_dir,
+        context.destination,
+        template_answers,
+        skip=skip,
+        render_paths=True,
+        prepare=prepare,
+    )
+    if after_render is not None:
+        extra = after_render(created)
+        if extra:
+            for path in extra:
+                if path not in created:
+                    created.append(path)
+
+    return created
+
+
 def render_project(
     context: ManifestContext,
     *,
@@ -273,33 +322,42 @@ def render_project(
     template_answers: dict[str, DefaultValue] = dict(
         answers if answers is not None else context.answers
     )
+    progress = context.progress
     actions = ProjectPostActions(
         context.destination,
         template_answers,
         console=console,
         options=post_actions,
+        progress=progress,
     )
 
     def prepare() -> None:
         template_answers["default_branch"] = actions.prepare_default_branch()
 
     with actions.generation():
-        created = render_templates(
-            context.env,
-            context.template_dir,
-            context.destination,
-            template_answers,
-            skip=skip,
-            render_paths=True,
-            prepare=prepare,
-        )
-        if after_render is not None:
-            extra = after_render(created)
-            if extra:
-                for path in extra:
-                    if path not in created:
-                        created.append(path)
+        if progress is not None:
+            with progress.step("Rendering files", done_label="Rendered files") as step:
+                created = _render_project_files(
+                    context,
+                    template_answers,
+                    skip=skip,
+                    prepare=prepare,
+                    after_render=after_render,
+                )
+                if created:
+                    step.succeed("Rendered files", detail=format_file_count(len(created)))
+                else:
+                    step.skip()
+        else:
+            created = _render_project_files(
+                context,
+                template_answers,
+                skip=skip,
+                prepare=prepare,
+                after_render=after_render,
+            )
 
+        actions.report_initialized_git_repo()
         actions.run()
 
     return created

@@ -36,6 +36,24 @@ class SupportsConsolePrint(Protocol):
     def print(self, *objects: str) -> None: ...
 
 
+class SupportsProgressStep(Protocol):
+    def succeed(self, label: str | None = None, *, detail: str | None = None) -> None: ...
+    def skip(self) -> None: ...
+
+
+class SupportsProgress(Protocol):
+    @contextmanager
+    def step(
+        self,
+        active_label: str,
+        *,
+        done_label: str | None = None,
+        detail: str | None = None,
+    ) -> Generator[SupportsProgressStep]: ...
+
+    def done(self, label: str, *, detail: str | None = None) -> None: ...
+
+
 @dataclass(frozen=True)
 class GitPostActionResult:
     git_repository_ready: bool
@@ -73,13 +91,16 @@ class ProjectPostActions:
         *,
         console: SupportsConsolePrint | None = None,
         options: ProjectPostActionOptions | None = None,
+        progress: SupportsProgress | None = None,
     ) -> None:
         self.destination = destination
         self.answers = answers or {}
         self.console = console if console is not None else _DEFAULT_CONSOLE
         self.options = options or ProjectPostActionOptions()
+        self.progress = progress
         self._default_branch: str | None = None
         self._git_repository_initialized = False
+        self._git_init_reported = False
         self._github_repository_created = False
         self._github_repository_id: int | None = None
         self._github_repository_url: str | None = None
@@ -87,11 +108,21 @@ class ProjectPostActions:
         self._remote_added = False
         self._remote_uses_ssh = False
 
+    def report_initialized_git_repo(self) -> None:
+        if (
+            self.progress is not None
+            and self._git_repository_initialized
+            and not self._git_init_reported
+        ):
+            self.progress.done("Initialized Git repository", detail=self._default_branch)
+            self._git_init_reported = True
+
     def run(self) -> GitPostActionResult:
         if self.answers.get(self.options.create_github_repo_key) or self.answers.get(
             self.options.git_init_key
         ):
             self.prepare_default_branch()
+            self.report_initialized_git_repo()
 
         if bool(self.answers.get(self.options.create_github_repo_key)):
             repository_url = self.answers.get(self.options.repository_url_key)
@@ -99,11 +130,11 @@ class ProjectPostActions:
                 self.console.print(
                     "[yellow]Repository URL is not a GitHub URL; gh will use the repo name.[/yellow]"
                 )
-            initial_commit_ready = self.create_initial_commit()
+            initial_commit_ready = self._run_initial_commit_step()
             if not initial_commit_ready:
                 raise SproutGenerationError("Could not create the initial Git commit.")
 
-            github_repo_created = self.create_github_repo(push=True)
+            github_repo_created = self._run_github_repo_step(push=True)
             if not github_repo_created:
                 raise SproutGenerationError("Could not push the initial Git commit.")
 
@@ -115,7 +146,7 @@ class ProjectPostActions:
             )
 
         if bool(self.answers.get(self.options.git_init_key)):
-            initial_commit_ready = self.create_initial_commit()
+            initial_commit_ready = self._run_initial_commit_step()
             return GitPostActionResult(
                 git_repository_ready=initial_commit_ready,
                 initial_commit_ready=initial_commit_ready,
@@ -127,6 +158,51 @@ class ProjectPostActions:
             initial_commit_ready=False,
             github_repository_created=False,
         )
+
+    def _run_initial_commit_step(self) -> bool:
+        if self.progress is None:
+            return self.create_initial_commit()
+
+        with self.progress.step(
+            "Creating initial commit",
+            done_label="Created initial commit",
+        ) as step:
+            ready = self.create_initial_commit()
+            if not ready:
+                step.skip()
+            return ready
+
+    def _run_github_repo_step(self, *, push: bool) -> bool:
+        if self.progress is None:
+            return self.create_github_repo(push=push)
+
+        with self.progress.step(
+            "Creating GitHub repository",
+            done_label="Created GitHub repository",
+        ) as step:
+            created = self.create_github_repo(push=False)
+            if not created:
+                step.skip()
+                return False
+            step.succeed("Created GitHub repository", detail=self._github_repository_url)
+
+        if not push:
+            return True
+
+        gh_executable = shutil.which("gh")
+        if gh_executable is None:
+            return False
+
+        branch = self.prepare_default_branch()
+        with self.progress.step(
+            "Pushing initial commit",
+            done_label="Pushed initial commit",
+            detail=f"{self.options.remote_name}/{branch}",
+        ) as step:
+            pushed = self._push_initial_commit(gh_executable)
+            if not pushed:
+                step.skip()
+            return pushed
 
     @contextmanager
     def generation(self) -> Generator[None]:
