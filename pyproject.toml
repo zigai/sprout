@@ -9,11 +9,11 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "interfacy>=0.12.0",
-    "jinja2>=3.0",
-    "platformdirs>=4.5.1",
-    "prompt-toolkit>=3.0.52",
-    "pyyaml>=6.0",
-    "rich>=13",
+    "jinja2>=3.1.6",
+    "platformdirs>=4.16.0",
+    "prompt-toolkit>=3.0.53",
+    "pyyaml>=6.0.5",
+    "rich>=15.0.0",
 ]
 classifiers = [
     "Intended Audience :: Developers",
@@ -34,8 +34,8 @@ classifiers = [
 keywords = ["sprout"]
 
 [project.optional-dependencies]
-test = ["pytest>=9.0.3", "coverage>=7.14.1"]
-dev = ["pytest>=9.0.3", "coverage>=7.14.1", "ruff==0.16.10", "pyrefly>=1.0.0", "rattle-lint>=3.4.0"]
+test = ["pytest>=9.2.0", "coverage>=7.18.0"]
+dev = ["pytest>=9.2.0", "coverage>=7.18.0", "ruff==0.17.8", "pyrefly>=1.5.3", "rattle-lint>=3.5.0"]
 
 [project.urls]
 Repository = "https://github.com/zigai/sprout"
@@ -236,4 +236,4 @@ convention = "google"
 default-groups = ["dev"]
 
 [dependency-groups]
-dev = ["pytest>=9.0.3", "coverage>=7.14.1", "ruff==0.16.10", "pyrefly>=1.0.0", "rattle-lint>=3.4.0"]
+dev = ["pytest>=9.2.0", "coverage>=7.18.0", "ruff==0.17.8", "pyrefly>=1.5.3", "rattle-lint>=3.5.0"]
