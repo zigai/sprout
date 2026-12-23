@@ -14,8 +14,7 @@ _HELP_OPTION_DESCRIPTION = "Show this help message and exit"
 _NEGATED_PREFIX = "--no-"
 _INDENT = 2
 _GAP = 2
-_MIN_OPTION_COLUMN = 24
-_MAX_POSITIONAL_COLUMN = 24
+_MAX_COLUMN_FLOOR = 24
 _WRAP_MARGIN = 2
 
 
@@ -48,6 +47,15 @@ class SproutHelpRenderer:
             raise ValueError("Sprout help can only render command schemas.")
 
         width = max(context.terminal_width - _WRAP_MARGIN, 20)
+        positionals, option_sections, commands = self._collect_sections(command)
+        all_labels = [
+            *(label for label, _help in positionals),
+            *(label for _title, rows in option_sections for label, _help in rows),
+            *(label for label, _help in commands),
+        ]
+        longest_label = max((len(label) for label in all_labels), default=0)
+        column = min(_INDENT + longest_label + _GAP, max(_MAX_COLUMN_FLOOR, width // 2))
+
         blocks: list[str] = []
         for section in content.sections:
             match section.kind:
@@ -57,7 +65,18 @@ class SproutHelpRenderer:
                 case "description":
                     blocks.append(_wrap_description(command.description or section.text, width))
                 case "options":
-                    blocks.extend(self._argument_blocks(command, width))
+                    if positionals:
+                        blocks.append(
+                            _render_section("Positional arguments", positionals, column, width)
+                        )
+                    blocks.extend(
+                        _render_section(title, rows, column, width)
+                        for title, rows in option_sections
+                        if rows
+                    )
+                case "commands":
+                    if commands:
+                        blocks.append(_render_section("Commands", commands, column, width))
                 case "positionals":
                     continue
                 case _:
@@ -65,7 +84,14 @@ class SproutHelpRenderer:
 
         return "\n\n".join(block.rstrip("\n") for block in blocks if block)
 
-    def _argument_blocks(self, command: Command, width: int) -> list[str]:
+    def _collect_sections(
+        self,
+        command: Command,
+    ) -> tuple[
+        list[tuple[str, str]],
+        list[tuple[str, list[tuple[str, str]]]],
+        list[tuple[str, str]],
+    ]:
         positionals = [
             (_positional_label(argument), argument.help or "")
             for argument in command.arguments
@@ -96,31 +122,12 @@ class SproutHelpRenderer:
             (title, [options[name] for name in names if name in options])
             for title, names in self.option_groups.items()
         )
+        commands = [
+            (subcommand.cli_name, subcommand.description or "")
+            for subcommand in (command.subcommands or {}).values()
+        ]
 
-        option_labels = [label for _title, rows in option_sections for label, _help in rows]
-        positional_labels = [label for label, _help in positionals]
-        all_labels = [*positional_labels, *option_labels]
-        longest_option = max(len(label) for label in option_labels)
-        longest_label = max(len(label) for label in all_labels)
-        positional_column = min(_MAX_POSITIONAL_COLUMN, _INDENT + longest_label + _GAP)
-        option_column = min(
-            max(_MIN_OPTION_COLUMN, _INDENT + longest_option + _GAP),
-            max(_MIN_OPTION_COLUMN, width // 2),
-        )
-
-        blocks: list[str] = []
-        if positionals:
-            blocks.append(
-                _render_section("Positional arguments", positionals, positional_column, width)
-            )
-
-        blocks.extend(
-            _render_section(title, rows, option_column, width)
-            for title, rows in option_sections
-            if rows
-        )
-
-        return blocks
+        return positionals, option_sections, commands
 
 
 def _positional_label(argument: Argument) -> str:

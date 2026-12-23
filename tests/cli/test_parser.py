@@ -210,14 +210,17 @@ def test_format_question_help_keeps_prompt_and_multiselect_note() -> None:
 @pytest.mark.parametrize(
     ("args", "expected_help"),
     [
+        (["--help"], "  --help    Show this help message and exit"),
+        (["--help"], "  init      Create a minimal Sprout template scaffold."),
+        (["--help"], "  validate  Validate a Sprout template manifest and rendered"),
         (["init", "--help"], "[DIRECTORY]  Directory where the scaffold should be created"),
         (["add", "--help"], "SOURCE       Local path, Git URL, or GitHub owner/repo shorthand"),
-        (["add", "--help"], "--name NAME           Trusted template name; prompts when omitted"),
+        (["add", "--help"], "--name NAME  Trusted template name; prompts when omitted"),
         (["new", "--help"], "TEMPLATE     Trusted name, local path, or Git repository containing"),
         (["new", "--help"], "DESTINATION  Target directory for the generated project"),
         (
             ["new", "--help"],
-            "--force               Overwrite files in the destination directory if they",
+            "--force      Overwrite files in the destination directory if they already",
         ),
     ],
 )
