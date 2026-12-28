@@ -113,7 +113,7 @@ def test_run_git_post_actions_creates_initial_commit_and_github_repo(
         "user.email=zig@example.com",
         "commit",
         "-m",
-        "chore: initialize project",
+        "Initial commit",
     ] in commands
     assert [
         "/usr/bin/gh",
@@ -362,7 +362,7 @@ def test_run_git_post_actions_initializes_git_without_github(
 
     assert result.initial_commit_ready is True
     assert result.github_repository_created is False
-    assert ["/usr/bin/git", "commit", "-m", "chore: initialize project"] in commands
+    assert ["/usr/bin/git", "commit", "-m", "Initial commit"] in commands
 
 
 def test_create_initial_commit_returns_false_when_hook_rejects_with_prior_commit(

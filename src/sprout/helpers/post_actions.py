@@ -66,7 +66,7 @@ class GitPostActionResult:
 class ProjectPostActionOptions:
     author_email_key: str = "author_email"
     author_name_key: str = "author_name"
-    commit_message: str = "chore: initialize project"
+    commit_message: str = "Initial commit"
     create_github_repo_key: str = "create_github_repo"
     default_visibility: GitHubVisibility = "private"
     description_key: str = "description"
@@ -684,7 +684,7 @@ def create_initial_commit(
     answers: Mapping[str, object] | None = None,
     *,
     console: SupportsConsolePrint | None = None,
-    message: str = "chore: initialize project",
+    message: str = "Initial commit",
     author_name_key: str = "author_name",
     author_email_key: str = "author_email",
     initial_branch: str | None = None,
@@ -749,7 +749,7 @@ def run_git_post_actions(
     description_key: str = "description",
     visibility_key: str = "github_repo_visibility",
     default_visibility: GitHubVisibility = "private",
-    commit_message: str = "chore: initialize project",
+    commit_message: str = "Initial commit",
     initial_branch: str | None = None,
     topics: tuple[str, ...] = (),
 ) -> GitPostActionResult:
